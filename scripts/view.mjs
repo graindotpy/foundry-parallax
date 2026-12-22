@@ -17,6 +17,9 @@ export const LEAN = 0.1;
 /** Nothing leans further than this towards the middle of the screen, however deep it is. */
 export const DEEPEST = -0.9;
 
+/** A sheer side gets the colour that the picture has this far behind it, in squares: about half the width of a drawn line. */
+const BEHIND = 0.02;
+
 /** Below this lean a sunken spot can be seen further away than nearbyHeights allows for. */
 const SKIP_DOWN_TO = -1 / 3;
 
@@ -98,18 +101,19 @@ export function coveredArea([cx, cy], low, high) {
  * @property {number} low           The lowest height in it
  * @property {number} high          The highest
  * @property {number} foot          Nothing lower than this shows outside the picture's outline
- * @property {number} cells         How many cells of a sheet with sheer sides lie along the picture's top; 0 for other sheets
+ * @property {[number, number]} sides   For a sheet with sheer sides: how many cells lie along the picture's top, and in BEHIND
  * @property {boolean} endless      Does the picture go on past its edges? Then it is only drawn within them.
  */
 
 /**
  * Describe a picture that follows the heights of the map.
- * @param {{low: number, high: number, cols: number, rows: number}} field    From mapHeights
- * @param {number[]} sheet                                                   From placeOnSheet
+ * @param {{low: number, high: number, cols: number, rows: number, cells: number}} field    From mapHeights
+ * @param {number[]} sheet                                                                  From placeOnSheet
  * @returns {Piece}
  */
-export const followingPiece = ({ low, high, cols, rows }, sheet) => ({
-  follows: true, sheet, base: 0, height: 1, low, high, foot: low, cells: Math.hypot(sheet[2] * cols, sheet[3] * rows), endless: false
+export const followingPiece = ({ low, high, cols, rows, cells }, sheet) => ({
+  follows: true, sheet, base: 0, height: 1, low, high, foot: low, endless: false,
+  sides: [Math.hypot(sheet[2] * cols, sheet[3] * rows), BEHIND * cells]
 });
 
 /**
@@ -121,7 +125,7 @@ export const followingPiece = ({ low, high, cols, rows }, sheet) => ({
  * @returns {Piece}
  */
 export function standingPiece({ shape, height, base = 0 }) {
-  const piece = { follows: false, sheet: [0, 0, 1, 0, 0, 1], base, height, cells: 0, endless: shape === "backdrop" };
+  const piece = { follows: false, sheet: [0, 0, 1, 0, 0, 1], base, height, sides: [0, 0], endless: shape === "backdrop" };
   if ( ["level", "backdrop"].includes(shape) ) return { ...piece, low: height, high: height, foot: height };
   return { ...piece, low: Math.min(base, height), high: Math.max(base, height), foot: base };
 }
@@ -145,7 +149,7 @@ export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]
     reliefRange: [low, high],
     reliefCentre: [view.x, view.y, ...centre],
     reliefClip: clip,
-    reliefPixel: piece.cells / Math.max(1, Math.hypot(corners[2] - corners[0], corners[3] - corners[1])),
+    reliefSides: [piece.sides[0] / Math.max(1, Math.hypot(corners[2] - corners[0], corners[3] - corners[1])), piece.sides[1]],
     reliefSkip: piece.follows && (low >= SKIP_DOWN_TO),
     reliefEndless: piece.endless
   };

@@ -61,6 +61,9 @@ export function checkPlan(plan) {
   return { plan: readPlan(scene, map), warnings };
 }
 
+/** A script without its imports and exports, because they all go into one page. Git can give its lines Windows endings. */
+export const inPage = script => script.replace(/^import [^;]*;\r?\n/gm, "").replace(/^export /gm, "");
+
 /**
  * Make the page.
  * @param {object} plan                        From checkPlan
@@ -72,7 +75,7 @@ export function makePage(plan, pictures) {
     TITLE: inText(plan.scene),
     PICTURES: Object.entries(pictures).map(([name, address]) => `<img data-name="${inText(name)}" src="${address}" alt="">`).join("\n"),
     PLAN: JSON.stringify(plan).replaceAll("<", "\\u003c"),
-    SCRIPT: SCRIPTS.map(file => readFileSync(here(file), "utf8").replace(/^import [^;]*;\n/gm, "").replace(/^export /gm, "")).join("\n")
+    SCRIPT: SCRIPTS.map(file => inPage(readFileSync(here(file), "utf8"))).join("\n")
   };
   return readFileSync(here("preview/page.html"), "utf8").replace(/\/\*(TITLE|PICTURES|PLAN|SCRIPT)\*\//g, (_, name) => parts[name]);
 }

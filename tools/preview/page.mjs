@@ -151,7 +151,7 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefPixel: "1f", reliefSkip: "1i", reliefEndless: "1i", size: "2fv"
+  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", size: "2fv"
 };
 
 /** Where a place on the map is on the screen. */

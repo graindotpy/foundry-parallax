@@ -15,13 +15,13 @@ import { distanceToLine, inRing } from "../scripts/heights.mjs";
 /** Dungeondraft's units in a square. */
 const SQUARE = 256;
 
-/** How far an outline may be from the drawn one, in squares. */
-const CLOSE = 0.02;
+/** How far an outline may be from the drawn one, in squares: far less than the width of a drawn line. */
+const CLOSE = 0.005;
 
 /** How near an object has to be to count as next to a spot. */
 const NEAR = 1;
 
-const round = value => Math.round(value * 100) / 100;
+const round = value => Math.round(value * 1000) / 1000;
 
 /** The numbers in a value such as "Vector2( 1, 2 )". */
 const numbers = text => text.slice(text.indexOf("(")).match(/-?[\d.]+(e[-+]?\d+)?/g)?.map(Number) ?? [];
@@ -67,7 +67,7 @@ export function outlinesAt(level, x, y) {
     if ( !inRing(ring, x, y) ) continue;
     const [width, height] = [0, 1].map(axis => {
       const along = ring.map(point => point[axis]);
-      return round(Math.max(...along) - Math.min(...along));
+      return Number((Math.max(...along) - Math.min(...along)).toFixed(2));
     });
     const outline = simplify([...ring, ring[0]]).slice(0, -1).map(point => point.map(round));
     add(pattern, `${width} by ${height} squares, #${pattern.color.slice(-6)}`, { outline });

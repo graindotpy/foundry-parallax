@@ -9,7 +9,7 @@ Gives maps depth: mountains, pillars and hanging chains lean as you move the vie
 
 ## What it's for
 
-A battle map is a flat picture, so a cliff and a rug look equally tall. With this module the tall parts of a map lean away from the middle of your screen as you pan and zoom, and the deep parts sink away, the way they would if you were looking down on the real place. A mountain's foot stays where it is while its peak moves, so it looks like one solid thing that rises from the ground. Pillars and walls show their sides as you move past them.
+A battle map is a flat picture, so a cliff and a rug look equally tall. With this module the tall parts of a map lean away from the middle of your screen as you pan and zoom, and the deep parts sink away, the way they would if you were looking down on the real place. A mountain's foot stays where it is while its peak moves, so it looks like one solid thing that rises from the ground. Pillars and walls show their sides, a little darker than their tops, as you move past them.
 
 Only the look of the map changes. Tokens, walls, doors, lights, the grid and measuring all work exactly as before.
 

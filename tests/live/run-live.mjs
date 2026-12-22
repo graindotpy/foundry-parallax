@@ -255,7 +255,9 @@ try {
     check("a raised part at the edge of the map is cut off there", (Math.min(...cut.inside) > 200) && (String(cut.beyond) === String(cut.away)), JSON.stringify(cut));
     // From the block's top, across its side, to the ground in front of it, three pixels before and after each edge.
     const side = await page.evaluate(() => [[18.04, 60], [17.96, 60], [18.04, 0], [17.96, 0]].map(([x, height]) => gspxTest.pixel(x, 7.5, height)[0]));
-    check("a sheer side is sharp at its top and at its foot", (side[0] > 250) && (side[1] < 230) && (side[2] > 135) && (side[3] < 125), side.join(", "));
+    const [top, high, low, ground] = side;
+    check("a sheer side is sharp at its top and at its foot, and a little darker than the top",
+      (top > 250) && [high, low].every(value => Math.abs(value - 178) < 10) && (ground < 125), side.join(", "));
     await setStrength(200);
     await measure("at 200% everything leans twice as far", WHOLE, spots, { strength: 2, slack: 3 });
     await setStrength(0);

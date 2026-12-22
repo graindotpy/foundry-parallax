@@ -182,6 +182,7 @@ function makeField() {
   const near = nearbyHeights(map, (LEAN * strength) / distance);
   field = {
     ...map, source, near,
+    sheet: null, // It is on the graphics card from here on, and takes up to 40 MB.
     heights: numbersTexture(map.sheet, map.cols, map.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR),
     nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
   };

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkPlan, makePage } from "../tools/preview.mjs";
+import { checkPlan, inPage, makePage } from "../tools/preview.mjs";
 
 const plan = {
   scene: "Cave </script>", size: [30, 20], map: "cave.webp",
@@ -40,4 +40,11 @@ test("the page holds everything it needs", () => {
   const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
   assert.doesNotMatch(script, /^\s*(import|export) /m);
   assert.doesNotThrow(() => new Function(script));
+});
+
+test("scripts fit into the page with Windows line endings too", () => {
+  for ( const end of ["\n", "\r\n"] ) {
+    const script = ["import {", "  a", '} from "./a.mjs";', 'import b from "./b.mjs";', "export const c = a + b;", ""].join(end);
+    assert.equal(inPage(script), `const c = a + b;${end}`);
+  }
 });

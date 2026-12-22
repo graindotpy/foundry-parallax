@@ -29,5 +29,5 @@ test("each comes as an area in squares, without points that a straight line can 
   assert.deepEqual(areas[1], { name: "pillar_30", height: 0, circle: [2, 1.75, 0.5] });
   assert.deepEqual(areas[2], { name: "Stone", height: 0, outline: [[1, 1], [2, 1], [2, 2], [1, 2]] });
   assert.deepEqual(areas[3].outline, [[0, 0], [4, 0], [4, 3], [0, 3]]);
-  assert.deepEqual(new Set(areas[0].outline.map(String)), new Set(["1.63,1.25", "1.63,1.75", "1.38,1.75", "1.38,1.25"]));
+  assert.deepEqual(new Set(areas[0].outline.map(String)), new Set(["1.625,1.25", "1.625,1.75", "1.375,1.75", "1.375,1.25"]));
 });

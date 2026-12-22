@@ -41,9 +41,9 @@ test("heights from the sheet are measured from the piece's foot", () => {
   const corners = [1000, 500, 1200, 500, 1200, 700, 1000, 700], lean = leanPerUnit(view);
   const { reliefScale, reliefRange } = shaderValues(standing("leaning", 30, 10), corners, view);
   assert.deepEqual([reliefScale, reliefRange], [[10 * lean, 20 * lean], [10 * lean, 30 * lean]]);
-  const map = shaderValues(followingPiece({ low: -40, high: 60, cols: 640, rows: 480 }, [0, 0, 0.5, 0, 0, 0.5]), corners, view);
+  const map = shaderValues(followingPiece({ low: -40, high: 60, cols: 640, rows: 480, cells: 32 }, [0, 0, 0.5, 0, 0, 0.5]), corners, view);
   assert.deepEqual([map.reliefScale, map.reliefRange], [[0, lean], [-40 * lean, 60 * lean]]);
-  assert.equal(map.reliefPixel, 1.6, "320 cells lie along the 200 pixels of its top side");
+  assert.deepEqual(map.reliefSides, [1.6, 0.64], "320 cells lie along the 200 pixels of its top side, and 0.64 in a 50th of a square");
 });
 
 test("a backdrop is only drawn within the map, however far away it is", () => {

@@ -69,9 +69,10 @@ pictures.
 - To make a peak, put a smaller, higher rooted area on top of the mountain, and keep it inside the mountain's outline.
 - An outline should follow the drawn edge. Around something `rooted`, just outside it is better than just inside: a strip
   of ground that rises with the rock is harder to see than a strip of rock left behind.
-- The sides of a `level` or `leaning` area get the colours that the picture has right at the outline. So put the outline on
-  the line drawn around the thing, or where the picture is plain. Leave a toothed rim or a row of studs outside it: that
-  stays on the ground as the foot, and would be drawn out into streaks otherwise.
+- The sides of a `level` or `leaning` area get the colours that the picture has just behind the outline, a little darker. So
+  put the outline on the outer edge of the line drawn around the thing, to a hundredth of a square: for a pillar, take a
+  picture three squares wide. Leave feet, a toothed rim or a row of studs outside it: they stay on the ground as the foot,
+  and would be drawn out into streaks otherwise.
 
 ## The plan
 
@@ -172,6 +173,8 @@ whose size has to come from the picture. Positions match a picture of the whole 
   a sheer side hold the height on both sides of it and how far away it is, so it is drawn exactly at its outline however
   close the view is. A second sheet with the lowest and highest height around each square lets the shader skip flat
   ground. `rooted` and `leaning` tiles get a sheet of their own from the see-through parts of their picture.
+- A sheer side takes the colour that the picture has 0.02 squares behind its outline, which is the middle of most drawn
+  lines, and is 30% darker than that. Right at the outline a picture is half of what lies around the thing.
 - Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
   smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,
