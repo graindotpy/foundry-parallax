@@ -1,0 +1,159 @@
+/**
+ * [Grainserver] Parallax
+ * Gives maps depth: raised scenery leans as the view moves over it, and lowered parts sink into the floor.
+ *
+ * A map's heights are kept as one readable list, the plan (see plan.mjs and README.md), which scripts read and write
+ * through the module's API and GMs through the Parallax tab in the settings of scenes and tiles.
+ */
+import { drawLabels, labelsShown, showLabels } from "./labels.mjs";
+import { clearScene, setStrength, shapeScene, shapeTile } from "./pieces.mjs";
+import { MOD, PlanError, changePlan, readPlan } from "./plan.mjs";
+import { onCloseSceneConfig, onCloseTileConfig, onRenderSceneConfig, onRenderTileConfig } from "./sheets.mjs";
+
+Hooks.once("init", () => {
+  game.settings.register(MOD, "strength", {
+    name: "GSPX.Settings.Strength.Name", hint: "GSPX.Settings.Strength.Hint",
+    scope: "client", config: true, type: Number, range: { min: 0, max: 200, step: 10 }, default: 100,
+    onChange: value => { setStrength(value / 100); shapeScene(); }
+  });
+  setStrength(game.settings.get(MOD, "strength") / 100);
+  const mod = game.modules.get(MOD);
+  if ( mod ) mod.api = { help, read, apply, look, showHeights };
+});
+
+/* -------------------------------------------- */
+/*  API                                         */
+/* -------------------------------------------- */
+
+/** Put a problem or warning from plan.mjs into words. */
+const inWords = group => ({ key, data }) => game.i18n.format(`GSPX.${group}.${key}`, data);
+
+/** Find a scene by its id or name. */
+function findScene(wanted) {
+  if ( wanted instanceof foundry.documents.Scene ) return wanted;
+  const found = game.scenes.filter(scene => [scene.id, scene.name].includes(wanted));
+  if ( found.length === 1 ) return found[0];
+  throw new Error(game.i18n.format(`GSPX.Problem.${found.length ? "SameScene" : "NoSuchScene"}`,
+    { scene: String(wanted), ids: found.map(scene => scene.id).join(", ") }));
+}
+
+/** Where the map is on a scene, in pixels. */
+function mapOf(scene) {
+  const { sceneX: x, sceneY: y, sceneWidth: width, sceneHeight: height } = scene.getDimensions();
+  return { x, y, width, height };
+}
+
+/** How to use all this: the README of the installed version, as text. */
+async function help() {
+  const response = await fetch(foundry.utils.getRoute(`modules/${MOD}/README.md`));
+  return response.text();
+}
+
+/**
+ * Read a scene's plan. The scene does not have to be on screen.
+ * @param {Scene|string} scene    A scene, or its id or name
+ * @returns {object}
+ */
+function read(scene) {
+  scene = findScene(scene);
+  return readPlan(scene, mapOf(scene));
+}
+
+/**
+ * Change a scene to follow a plan. Everything is checked first, and nothing is saved if anything is wrong.
+ * @param {Scene|string} scene    A scene, or its id or name. It does not have to be on screen.
+ * @param {object} plan
+ * @param {object} [options]
+ * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
+ * @param {boolean} [options.dryRun=false]     Only check and report, without saving
+ * @returns {Promise<{scene: string, saved: boolean, added: string[], changed: string[], removed: string[],
+ *   tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to go back to
+ * @throws {Error} With everything that is wrong with the plan
+ */
+async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
+  scene = findScene(scene);
+  const before = read(scene);
+  let change;
+  try { change = changePlan(scene, mapOf(scene), plan, { replace }); }
+  catch ( error ) {
+    if ( !(error instanceof PlanError) ) throw error;
+    const problems = error.problems.map(inWords("Problem"));
+    throw new Error([game.i18n.format("GSPX.Problem.Refused", { scene: scene.name }), ...problems].join("\n"), { cause: error });
+  }
+  const { flags, tiles, report } = change;
+  if ( !dryRun ) {
+    if ( Object.keys(flags).length ) await scene.update({ flags: { [MOD]: flags } });
+    if ( tiles.length ) await scene.updateEmbeddedDocuments("Tile", tiles);
+  }
+  return { scene: scene.name, saved: !dryRun, ...report, warnings: report.warnings.map(inWords("Warning")), before };
+}
+
+/**
+ * Move the view so that a spot on the map is in the middle of the screen.
+ * @param {number} x           Squares from the map's top left corner
+ * @param {number} y
+ * @param {number} [across]    How many squares to show from side to side; as many as now if left out
+ */
+function look(x, y, across) {
+  const { sceneX, sceneY, size } = canvas.dimensions;
+  const scale = across ? canvas.screenDimensions[0] / (across * size) : undefined;
+  canvas.pan({ x: sceneX + (x * size), y: sceneY + (y * size), scale });
+}
+
+/** Draw everything flat, with the name and height of each raised or lowered area over it. */
+function showHeights(on = true) {
+  showLabels(on);
+  ui.controls?.render({ reset: true });
+}
+
+/* -------------------------------------------- */
+/*  Keeping up with the scene on screen         */
+/* -------------------------------------------- */
+
+Hooks.on("canvasInit", ({ scene, loadTexturesOptions }) => {
+  const picture = scene.flags[MOD]?.picture;
+  if ( picture ) loadTexturesOptions.additionalSources.push(picture);
+});
+
+Hooks.on("canvasReady", () => {
+  shapeScene();
+  drawLabels();
+});
+Hooks.on("canvasTearDown", clearScene);
+
+Hooks.on("refreshTile", shapeTile);
+
+Hooks.on("updateTile", (tile, changes) => {
+  if ( !("flags" in changes) || !tile.object ) return;
+  shapeTile(tile.object);
+  drawLabels();
+});
+
+Hooks.on("updateScene", (scene, changes) => {
+  if ( !("flags" in changes) || !scene.isView ) return;
+  shapeScene();
+  drawLabels();
+});
+
+/* -------------------------------------------- */
+/*  Settings and tools                          */
+/* -------------------------------------------- */
+
+Hooks.on("renderTileConfig", onRenderTileConfig);
+Hooks.on("closeTileConfig", onCloseTileConfig);
+Hooks.on("renderSceneConfig", onRenderSceneConfig);
+Hooks.on("closeSceneConfig", onCloseSceneConfig);
+
+Hooks.on("getSceneControlButtons", controls => {
+  const { tools } = controls.tiles;
+  tools.parallaxHeights = {
+    name: "parallaxHeights",
+    order: Object.keys(tools).length,
+    title: "GSPX.ShowHeights",
+    icon: "fa-solid fa-mountain",
+    toggle: true,
+    active: labelsShown(),
+    visible: game.user.isGM,
+    onChange: (event, active) => showLabels(active)
+  };
+});

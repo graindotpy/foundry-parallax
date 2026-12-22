@@ -1,0 +1,74 @@
+{
+  "GSPX": {
+    "Tab": "Parallax",
+    "ShowHeights": "Show parallax heights",
+    "Squares": "squares",
+    "PictureMissing": "The height picture {picture} could not be loaded, so the map is flat.",
+    "Settings": {
+      "Strength": { "Name": "Parallax strength", "Hint": "How far raised and lowered scenery leans on your screen, in percent. Turn it down if the movement bothers you or your computer struggles; 0 turns it off. Only changes what you see." }
+    },
+    "Shape": {
+      "auto": "Automatic",
+      "flat": "Flat",
+      "level": "Level",
+      "rooted": "Rooted",
+      "leaning": "Leaning"
+    },
+    "Tile": {
+      "Shape": { "Label": "Shape", "Hint": "Automatic: a tile on the floor follows the raised and lowered parts of the map, and an overhead tile stays flat. Flat: it never moves. Level: all of it is at one height, like a roof or a hanging chain. Rooted: its outline stays on the ground and it rises to its middle, like a rock. Leaning: one end is on the ground and it rises to the other end." },
+      "Height": { "Label": "Height", "Hint": "How high its highest part is above the floor. A negative height sinks it below the floor." },
+      "Base": { "Label": "Stands at", "Hint": "The height of the ground it stands on, if that isn't the floor." },
+      "Slope": { "Label": "Slope", "Hint": "How far in from its outline it reaches its full height. Leave empty to rise all the way to the middle." },
+      "Direction": { "Label": "Raised end", "Hint": "Which way the raised end points: 0 is the top of the picture, 90 its right side." }
+    },
+    "Areas": {
+      "Title": "Raised and lowered areas",
+      "Hint": "Parts of the map that aren't level with the floor. Tokens stay flat, so leave the floor they walk on alone. They come from a plan, which Claude can write for a map.",
+      "None": "This map has no raised or lowered areas yet.",
+      "Remove": "Remove {area}",
+      "Copy": "Copy plan",
+      "Copied": "The parallax plan of {scene} is on your clipboard.",
+      "Paste": "Paste plan",
+      "PasteTitle": "Parallax plan for {scene}",
+      "PasteHint": "Paste a plan here to use it on this scene. Areas and tiles that it doesn't mention stay as they are.",
+      "Use": "Use plan",
+      "Used": "The parallax plan is in use on {scene}.",
+      "NotText": "That isn't a complete plan. Copy all of it, from the first curly bracket to the last."
+    },
+    "Backdrop": { "Label": "Backdrop height", "Hint": "For a map that is a tile over a backdrop, such as a storm far below: how high the scene's background picture is. Use a negative height for a drop. 0 is level with the floor." },
+    "Picture": {
+      "Title": "Height picture",
+      "Label": "Picture",
+      "Hint": "A picture in shades of grey that is stretched over the map and gives the height of every spot. Any areas lie on top of it."
+    },
+    "White": { "Label": "White is at", "Hint": "The height of the white parts of the height picture." },
+    "Black": { "Label": "Black is at", "Hint": "The height of the black parts." },
+    "Warning": {
+      "TokenOnArea": "{token} stands on {area}. Tokens stay flat, so that floor will seem to slide under them."
+    },
+    "Problem": {
+      "Refused": "The parallax plan for {scene} was not used, and nothing has changed:",
+      "NoSuchScene": "There is no scene called {scene}.",
+      "SameScene": "More than one scene is called {scene}. Use an id instead: {ids}.",
+      "NotAPlan": "That isn't a plan. A plan is an object with a list of areas, a list of tiles, or both.",
+      "OtherMap": "The plan is for a map of {planned} squares, and this one is {width} x {height}.",
+      "Unknown": "{item}: there is no setting called {key}. It can have {known}.",
+      "NoName": "Every area needs a name of its own: {area}",
+      "SameName": "{item}: two areas have this name.",
+      "NoSuchArea": "{item}: there is no such area to remove. The map has {areas}.",
+      "NoSuchTile": "{item}: there is no such tile. Use a tile's id or the file name of its picture: {tiles}.",
+      "Shape": "{item}: there is no shape called {shape}. It can be {shapes}.",
+      "Number": "{item}: {key} can't be {value}.",
+      "Origin": "{item}: origin must be two numbers, squares across and squares down, not {value}.",
+      "NoHeight": "{item}: it needs a height.",
+      "NotForShape": "{item}: {key} does nothing for the shape {shape}, only for {shapes}.",
+      "NoOutline": "{item}: it needs an outline, a circle or a box.",
+      "OffTheMap": "{item}: it lies outside the map, which is {width} x {height} squares. Positions are in squares from the map's top left corner.",
+      "Bad": {
+        "outline": "{item}: an outline is a list of at least three points, each [across, down] in squares, or a list of such outlines.",
+        "circle": "{item}: a circle is [across, down, radius] in squares, or a list of those.",
+        "box": "{item}: a box is [across, down, width, height] in squares, or a list of those."
+      }
+    }
+  }
+}

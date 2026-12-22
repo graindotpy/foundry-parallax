@@ -1,0 +1,381 @@
+/**
+ * A map's parallax as one readable list, the plan: the parts of the map that are raised or lowered, and how each tile
+ * stands up. A plan is what is saved on the scene, shown in its settings, and read and written by scripts, so changing
+ * a map comes down to changing a line of text. README.md describes it.
+ *
+ * Positions and lengths are in grid squares from the map's top left corner. Heights are in the scene's own units (such
+ * as feet) and are measured from the floor that tokens stand on, which is 0.
+ *
+ * There are no Foundry globals here, so it can be unit tested and used by the preview tool.
+ */
+import { inRing, splitParts } from "./heights.mjs";
+
+export const MOD = "grainserver-parallax";
+
+/**
+ * How a raised or lowered area is shaped.
+ * - level: all of it is at one height
+ * - rooted: its outline stays on the ground and it rises (or sinks) towards its middle
+ * - leaning: one end is on the ground and it rises evenly to the other end
+ */
+export const AREA_SHAPES = Object.freeze(["level", "rooted", "leaning"]);
+
+/**
+ * How a tile stands up: the same shapes, or
+ * - auto: a tile lying on the floor follows the heights of the map under it, and an overhead tile is flat
+ * - flat: it never moves
+ */
+export const TILE_SHAPES = Object.freeze(["auto", "flat", ...AREA_SHAPES]);
+
+/** The settings that some shapes have on top of a height. */
+const EXTRAS = Object.freeze({ level: [], rooted: ["base", "slope"], leaning: ["base", "direction"] });
+const NUMBERS = Object.freeze(["height", "base", "slope", "direction"]);
+const OUTLINES = Object.freeze(["outline", "circle", "box"]);
+
+const AREA_KEYS = Object.freeze(["name", "shape", ...NUMBERS, ...OUTLINES, "remove"]);
+const TILE_KEYS = Object.freeze(["tile", "shape", ...NUMBERS]);
+const SCENE_KEYS = Object.freeze(["areas", "tiles", "origin", "backdrop", "picture", "white", "black"]);
+
+/** What readPlan adds for the reader. It is ignored when the plan is sent back. */
+const SCENE_NOTES = Object.freeze(["scene", "id", "size", "square", "units", "map"]);
+const TILE_NOTES = Object.freeze(["picture", "at", "rotation", "elevation", "overhead", "hidden"]);
+
+/* -------------------------------------------- */
+/*  Checking values                             */
+/* -------------------------------------------- */
+
+const isNumber = value => (typeof value === "number") && Number.isFinite(value);
+const isNumbers = count => value => Array.isArray(value) && (value.length === count) && value.every(isNumber);
+const isPoint = isNumbers(2);
+const isRing = value => Array.isArray(value) && (value.length >= 3) && value.every(isPoint);
+const isCircle = value => isNumbers(3)(value) && (value[2] > 0);
+const isBox = value => isNumbers(4)(value) && (value[2] > 0) && (value[3] > 0);
+
+/** One value or a list of them, as a list. Null when anything in it is wrong. */
+function many(value, test) {
+  if ( test(value) ) return [value];
+  return Array.isArray(value) && value.length && value.every(test) ? value : null;
+}
+
+const OUTLINE_TESTS = Object.freeze({ outline: isRing, circle: isCircle, box: isBox });
+
+/** A circle as a ring of points, close enough that no corners show. */
+function circleRing([x, y, radius]) {
+  return Array.from({ length: 48 }, (_, i) => {
+    const angle = (i * Math.PI) / 24;
+    return [x + (radius * Math.cos(angle)), y + (radius * Math.sin(angle))];
+  });
+}
+
+const boxRing = ([x, y, width, height]) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+
+/* -------------------------------------------- */
+/*  Reading saved settings                      */
+/* -------------------------------------------- */
+
+/** The settings that matter for a shape, tidied up: numbers only, and a direction from 0 to 360. */
+function readShape(data) {
+  const { shape } = data;
+  const settings = { shape, height: Number(data.height) || 0 };
+  for ( const key of EXTRAS[shape] ) {
+    const value = (data[key] === null) || (data[key] === "") ? NaN : Number(data[key]);
+    if ( !Number.isFinite(value) ) continue;
+    if ( key === "direction" ) settings.direction = ((value % 360) + 360) % 360;
+    else if ( (key !== "slope") || (value > 0) ) settings[key] = value;
+  }
+  return settings;
+}
+
+/**
+ * Get a saved area ready to draw.
+ * @param {object} data
+ * @returns {{name: string, shape: string, height: number, base?: number, slope?: number, direction?: number,
+ *   parts: [number, number][][][]}|null}    Null when there is nothing to draw. Each part is a ring and the holes in it.
+ */
+export function readArea(data) {
+  const shape = data?.shape || "level";
+  if ( !AREA_SHAPES.includes(shape) ) return null;
+  const parts = [
+    ...splitParts(many(data?.outline, isRing) ?? []),
+    ...(many(data?.circle, isCircle) ?? []).map(circle => [circleRing(circle)]),
+    ...(many(data?.box, isBox) ?? []).map(box => [boxRing(box)])
+  ];
+  return parts.length ? { name: data.name, ...readShape({ ...data, shape }), parts } : null;
+}
+
+/**
+ * Get a tile's saved settings ready to draw.
+ * @param {object} [data]       The module's flags on the tile
+ * @param {boolean} [overhead]  Does the tile hang above the tokens?
+ * @returns {ReturnType<typeof readShape>|null}   Null when Foundry can draw it as it is
+ */
+export function readTile(data, overhead = false) {
+  const shape = data?.shape || "auto";
+  if ( shape === "auto" ) return overhead ? null : { shape };
+  if ( !AREA_SHAPES.includes(shape) ) return null;
+  const settings = readShape(data);
+  return settings.height || settings.base ? settings : null;
+}
+
+/**
+ * Get a scene's saved settings ready to draw.
+ * @param {object} [data]    The module's flags on the scene
+ * @returns {{areas: ReturnType<typeof readArea>[], origin: [number, number], backdrop: number,
+ *   picture: string, white: number, black: number}}
+ */
+export function readScene(data = {}) {
+  return {
+    areas: (Array.isArray(data.areas) ? data.areas : []).map(readArea).filter(Boolean),
+    origin: isPoint(data.origin) ? data.origin : [0, 0],
+    backdrop: Number(data.backdrop) || 0,
+    picture: String(data.picture ?? "").trim(),
+    white: Number(data.white) || 0,
+    black: Number(data.black) || 0
+  };
+}
+
+/* -------------------------------------------- */
+/*  Reading a plan                              */
+/* -------------------------------------------- */
+
+/**
+ * The parts of a scene that a plan needs. A Scene document and its saved data both fit.
+ * @typedef {object} SceneData
+ * @property {string} _id
+ * @property {string} name
+ * @property {{src: string}} background
+ * @property {{size: number, distance: number, units: string}} grid
+ * @property {number} foregroundElevation
+ * @property {Iterable<object>} tiles
+ * @property {Iterable<object>} tokens
+ * @property {object} flags
+ */
+
+const round = value => Math.round(value * 100) / 100;
+
+/** The file name at the end of a path. */
+export function fileName(path) {
+  const name = String(path ?? "").split(/[?#]/)[0].split("/").pop();
+  try { return decodeURIComponent(name); }
+  catch { return name; }
+}
+
+/** Does this tile hang above the tokens? */
+export const isOverhead = (tile, scene) => tile.elevation >= (scene.foregroundElevation || (scene.grid.distance * 4));
+
+/** The saved settings of an area or tile, without the ones its shape has no use for. */
+function tidy(data) {
+  const kept = readShape(data);
+  return Object.fromEntries(Object.entries(kept).map(([key, value]) => [key, isNumber(value) ? round(value) : value]));
+}
+
+function describeArea(data) {
+  const outlines = OUTLINES.filter(key => data[key]).map(key => [key, data[key]]);
+  return { name: data.name, ...tidy({ ...data, shape: data.shape || "level" }), ...Object.fromEntries(outlines) };
+}
+
+/** The areas in a scene's flags, tidied up. */
+const savedAreas = saved => (Array.isArray(saved.areas) ? saved.areas : []).filter(readArea).map(describeArea);
+
+function describeTile(tile) {
+  const shape = tile.flags?.[MOD]?.shape || "auto";
+  return AREA_SHAPES.includes(shape) ? tidy(tile.flags[MOD]) : { shape };
+}
+
+/**
+ * Write down a scene's parallax.
+ * @param {SceneData} scene
+ * @param {{x: number, y: number, width: number, height: number}} map    Where the map is on the scene, in pixels
+ * @returns {object}    The plan, with some notes on the scene and its tiles to help the reader
+ */
+export function readPlan(scene, map) {
+  const { size, distance, units } = scene.grid;
+  const saved = scene.flags?.[MOD] ?? {};
+  const settings = SCENE_KEYS.filter(key => !["areas", "tiles"].includes(key) && saved[key] && (String(saved[key]) !== "0,0"));
+  return {
+    scene: scene.name,
+    id: scene._id,
+    size: [round(map.width / size), round(map.height / size)],
+    square: distance,
+    units,
+    map: fileName(scene.background?.src),
+    ...Object.fromEntries(settings.map(key => [key, saved[key]])),
+    areas: savedAreas(saved),
+    tiles: Array.from(scene.tiles, tile => ({
+      tile: tile._id,
+      picture: fileName(tile.texture.src),
+      at: [(tile.x - map.x) / size, (tile.y - map.y) / size, tile.width / size, tile.height / size].map(round),
+      ...(tile.rotation ? { rotation: tile.rotation } : {}),
+      elevation: tile.elevation,
+      overhead: isOverhead(tile, scene),
+      ...(tile.hidden ? { hidden: true } : {}),
+      ...describeTile(tile)
+    }))
+  };
+}
+
+/** Write a plan as text, with each area and each tile on a line of its own. */
+export function writePlan(plan) {
+  const write = value => (Array.isArray(value) && (value[0]?.constructor === Object))
+    ? `[\n${value.map(item => `    ${JSON.stringify(item)}`).join(",\n")}\n  ]` : JSON.stringify(value);
+  return `{\n${Object.entries(plan).map(([key, value]) => `  ${JSON.stringify(key)}: ${write(value)}`).join(",\n")}\n}\n`;
+}
+
+/* -------------------------------------------- */
+/*  Changing a plan                             */
+/* -------------------------------------------- */
+
+/** Thrown when a plan can't be used. Nothing has been changed then. */
+export class PlanError extends Error {
+  /** @param {{key: string, data: object}[]} problems    What is wrong, as keys under GSPX.Problem in the language file */
+  constructor(problems) {
+    super(problems.map(({ key, data }) => `${key} ${JSON.stringify(data)}`).join("\n"));
+    this.name = "PlanError";
+    this.problems = problems;
+  }
+}
+
+/** Check the settings that areas and tiles share. */
+function checkShape(given, shape, shapes, item, problem) {
+  if ( !shapes.includes(shape) ) return problem("Shape", { item, shape, shapes: shapes.join(", ") });
+  for ( const key of NUMBERS ) {
+    if ( [undefined, null].includes(given[key]) ) continue;
+    if ( !isNumber(given[key]) ) problem("Number", { item, key, value: JSON.stringify(given[key]) });
+    else if ( (key !== "height") && !EXTRAS[shape]?.includes(key) ) {
+      problem("NotForShape", { item, key, shape, shapes: AREA_SHAPES.filter(s => EXTRAS[s].includes(key)).join(", ") });
+    }
+  }
+}
+
+function checkKeys(given, known, item, problem) {
+  for ( const key of Object.keys(given) ) {
+    if ( !known.includes(key) ) problem("Unknown", { item, key, known: known.join(", ") });
+  }
+}
+
+/**
+ * Work out what to save so that a scene follows a plan. Areas are matched by name and tiles by id or picture, and only
+ * the settings in the plan change, or everything with `replace`. Nothing is saved here.
+ * @param {SceneData} scene
+ * @param {{x: number, y: number, width: number, height: number}} map    Where the map is on the scene, in pixels
+ * @param {object} plan
+ * @param {object} [options]
+ * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
+ * @returns {{flags: object, tiles: {_id: string, flags: object}[],
+ *   report: {added: string[], changed: string[], removed: string[], tiles: string[], warnings: {key: string, data: object}[]}}}
+ * @throws {PlanError}
+ */
+export function changePlan(scene, map, plan, { replace = false } = {}) {
+  const problems = [];
+  const problem = (key, data) => { problems.push({ key, data }); };
+  if ( (plan?.constructor !== Object) || !["areas", "tiles"].every(key => Array.isArray(plan[key] ?? [])) ) {
+    throw new PlanError([{ key: "NotAPlan", data: {} }]);
+  }
+  checkKeys(plan, [...SCENE_KEYS, ...SCENE_NOTES], "plan", problem);
+
+  // The scene itself.
+  const size = [round(map.width / scene.grid.size), round(map.height / scene.grid.size)];
+  if ( plan.size && (String(plan.size) !== String(size)) ) {
+    problem("OtherMap", { width: size[0], height: size[1], planned: plan.size.join(" x ") });
+  }
+  const saved = scene.flags?.[MOD] ?? {};
+  const flags = {};
+  const settings = { origin: [0, 0], backdrop: 0, picture: "", white: 0, black: 0 };
+  for ( const [key, initial] of Object.entries(settings) ) {
+    if ( plan[key] === undefined ) {
+      if ( replace && (String(saved[key] ?? initial) !== String(initial)) ) flags[key] = initial;
+      continue;
+    }
+    const value = plan[key] ?? initial;
+    const fits = (key === "origin") ? isPoint(value) : (key === "picture") ? (typeof value === "string") : isNumber(value);
+    if ( fits && (String(value) !== String(saved[key] ?? initial)) ) flags[key] = value;
+    else if ( !fits ) problem((key === "origin") ? "Origin" : "Number", { item: "plan", key, value: JSON.stringify(value) });
+  }
+  const origin = flags.origin ?? readScene(saved).origin;
+
+  // The areas.
+  const before = new Map(savedAreas(saved).map(area => [area.name, area]));
+  const after = new Map(replace ? [] : before);
+  const report = { added: [], changed: [], removed: [], tiles: [], warnings: [] };
+  const seen = new Set();
+  for ( const given of plan.areas ?? [] ) {
+    const name = given?.name;
+    if ( (typeof name !== "string") || !name.trim() ) { problem("NoName", { area: JSON.stringify(given) }); continue; }
+    if ( seen.has(name) ) problem("SameName", { item: name });
+    seen.add(name);
+    checkKeys(given, AREA_KEYS, name, problem);
+    if ( given.remove ) {
+      if ( !before.has(name) ) problem("NoSuchArea", { item: name, areas: [...before.keys()].join(", ") });
+      after.delete(name);
+      continue;
+    }
+
+    // A new outline takes the place of the old one.
+    const old = Object.entries((!replace && before.get(name)) || {});
+    const kept = OUTLINES.some(key => given[key]) ? old.filter(([key]) => !OUTLINES.includes(key)) : old;
+    const area = { shape: "level", ...Object.fromEntries(kept), ...given };
+    checkShape(given, area.shape, AREA_SHAPES, name, problem);
+    if ( !AREA_SHAPES.includes(area.shape) ) continue;
+    if ( !isNumber(area.height) && !("height" in given) ) problem("NoHeight", { item: name });
+    for ( const key of OUTLINES ) {
+      if ( given[key] && !many(given[key], OUTLINE_TESTS[key]) ) problem(`Bad.${key}`, { item: name });
+    }
+    if ( !OUTLINES.some(key => area[key]) ) problem("NoOutline", { item: name });
+    const points = readArea(area)?.parts.flatMap(([ring]) => ring) ?? [];
+    const spans = [0, 1].map(axis => {
+      const along = points.map(point => point[axis] + origin[axis]);
+      return [Math.min(...along), Math.max(...along)];
+    });
+    if ( points.length && spans.some(([least, most], axis) => (most <= 0) || (least >= size[axis])) ) {
+      problem("OffTheMap", { item: name, width: size[0], height: size[1] });
+    }
+    after.set(name, describeArea(area));
+  }
+  for ( const name of before.keys() ) {
+    if ( !after.has(name) ) report.removed.push(name);
+    else if ( JSON.stringify(before.get(name)) !== JSON.stringify(after.get(name)) ) report.changed.push(name);
+  }
+  report.added.push(...[...after.keys()].filter(name => !before.has(name)));
+  const areas = [...after.values()];
+  if ( JSON.stringify([...before.values()]) !== JSON.stringify(areas) ) flags.areas = areas;
+
+  // The tiles.
+  const tiles = Array.from(scene.tiles);
+  const planned = new Map(tiles.map(tile => [tile, replace ? { shape: "auto" } : describeTile(tile)]));
+  for ( const given of plan.tiles ?? [] ) {
+    const wanted = given?.tile;
+    const found = tiles.filter(tile => (tile._id === wanted) || [fileName(tile.texture.src), tile.texture.src].includes(wanted));
+    if ( !found.length ) {
+      problem("NoSuchTile", { item: String(wanted), tiles: [...new Set(tiles.map(tile => fileName(tile.texture.src)))].join(", ") });
+      continue;
+    }
+    checkKeys(given, [...TILE_KEYS, ...TILE_NOTES], wanted, problem);
+    const settings = Object.fromEntries(TILE_KEYS.slice(1).filter(key => given[key] !== undefined).map(key => [key, given[key]]));
+    for ( const tile of found ) {
+      const next = { ...planned.get(tile), ...settings };
+      planned.set(tile, next);
+      checkShape(settings, next.shape, TILE_SHAPES, wanted, problem);
+      if ( AREA_SHAPES.includes(next.shape) && !isNumber(next.height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
+    }
+  }
+  if ( problems.length ) throw new PlanError(problems);
+  const none = Object.fromEntries(NUMBERS.map(key => [key, null]));
+  const updates = [];
+  for ( const [tile, next] of planned ) {
+    const now = AREA_SHAPES.includes(next.shape) ? tidy(next) : { shape: next.shape };
+    if ( JSON.stringify(describeTile(tile)) === JSON.stringify(now) ) continue;
+    updates.push({ _id: tile._id, flags: { [MOD]: { ...none, ...now } } });
+    report.tiles.push(fileName(tile.texture.src));
+  }
+
+  // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
+  const shapes = areas.map(readArea);
+  for ( const token of scene.tokens ?? [] ) {
+    const x = ((token.x - map.x) / scene.grid.size) + (token.width / 2) - origin[0];
+    const y = ((token.y - map.y) / scene.grid.size) + (token.height / 2) - origin[1];
+    const under = shapes.filter(area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1)).at(-1);
+    if ( Math.abs(under?.height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
+  }
+
+  return { flags, tiles: updates, report };
+}

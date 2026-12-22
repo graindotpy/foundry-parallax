@@ -1,0 +1,289 @@
+/**
+ * Gives the map and its tiles their heights on screen.
+ *
+ * Only how a picture is drawn changes. Tiles keep their place, size and settings, so walls, tokens, the grid, light and
+ * selecting a tile all work as if everything were flat.
+ */
+import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
+import { MOD, isOverhead, readScene, readTile } from "./plan.mjs";
+import { makeReliefShader } from "./shader.mjs";
+import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
+
+/** Heights worked out from a tile's outline have at most this many cells along its longer side. */
+const MOST_CELLS = 512;
+
+/**
+ * A picture that is drawn with heights.
+ * @typedef {object} Relief
+ * @property {import("./view.mjs").Piece} piece
+ * @property {PIXI.Texture} heights           Its sheet of heights
+ * @property {string} source                  What its own heights were made from; empty when they are shared
+ * @property {boolean} cutOff                 Is it cut off at the edge of the map?
+ * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
+ * @property {() => void} onDestroyed         Clears up when Foundry removes the picture
+ */
+
+/** @type {Map<PrimarySpriteMesh, Relief>} */
+const reliefs = new Map();
+
+/** The heights of the map on screen, or null when it is flat. */
+let field = null;
+
+let ReliefShader = null;
+let strength = 1;
+let flat = false;
+
+/** Unsaved settings of the scene on screen, while the GM tries them out. */
+let trial = null;
+
+/* -------------------------------------------- */
+/*  Giving and taking away heights              */
+/* -------------------------------------------- */
+
+/** The settings of the scene on screen. */
+export const sceneSettings = () => readScene(trial ?? canvas.scene?.flags[MOD]);
+
+/**
+ * Show other settings for the scene on screen without saving them.
+ * @param {object|null} flags    The module's flags on the scene; null goes back to the saved ones
+ */
+export function tryScene(flags) {
+  trial = flags;
+  shapeScene();
+}
+
+/** Give everything on screen the heights in its settings. */
+export function shapeScene() {
+  if ( !canvas.ready ) return;
+  makeField();
+  const map = canvas.primary.background;
+  if ( map ) {
+    const { backdrop } = sceneSettings();
+    shape(map, canvas.scene.background.src ? (backdrop ? { shape: "backdrop", height: backdrop } : { shape: "auto" }) : null);
+  }
+  for ( const tile of canvas.tiles.placeables ) shapeTile(tile);
+}
+
+/** Give a tile the heights in its settings. */
+export function shapeTile(tile) {
+  if ( tile.mesh ) shape(tile.mesh, readTile(tile.document.flags[MOD], isOverhead(tile.document, canvas.scene)));
+}
+
+/** Forget the scene that is leaving the screen. */
+export function clearScene() {
+  trial = null;
+  for ( const mesh of [...reliefs.keys()] ) flatten(mesh);
+  clearField();
+}
+
+/**
+ * Set how strong the effect is on this screen. Follow it with shapeScene.
+ * @param {number} value    1 is normal; 0 leaves everything to Foundry
+ */
+export function setStrength(value) {
+  strength = Math.max(0, value);
+}
+
+/** Draw everything flat for now, to compare the heights with the picture. */
+export function setFlat(value) {
+  flat = value;
+}
+
+/**
+ * Give a picture heights, or take them away.
+ * @param {PrimarySpriteMesh} mesh
+ * @param {{shape: string, height?: number, base?: number, slope?: number, direction?: number}|null} settings
+ */
+function shape(mesh, settings) {
+  if ( mesh.destroyed ) return;
+  const corners = sceneCorners(mesh);
+  const follows = settings?.shape === "auto";
+  const sheet = (follows && field) ? placeOnSheet(field, inSquares(corners)) : null;
+  if ( !settings || !strength || !mesh.texture?.valid || (follows && !(sheet && liesNearHeights(field.near, sheet))) ) {
+    return flatten(mesh);
+  }
+  let relief = reliefs.get(mesh);
+  if ( !relief ) {
+    ReliefShader ??= makeReliefShader(place);
+    relief = { source: "", shaderClass: mesh.shader.constructor, onDestroyed: () => flatten(mesh) };
+    reliefs.set(mesh, relief);
+    mesh.setShaderClass(ReliefShader);
+    mesh.once("destroyed", relief.onDestroyed);
+    mesh._calculateBounds = calculateBounds;
+  }
+
+  relief.cutOff = liesOnMap(corners, canvas.dimensions.sceneRect);
+  relief.piece = follows ? followingPiece(field, sheet) : standingPiece(settings);
+  if ( ["rooted", "leaning"].includes(settings.shape) ) {
+    if ( !relief.source || !isHeld(mesh) ) makeHeights(mesh, relief, settings, corners);
+  }
+  else {
+    clearHeights(relief);
+    relief.heights = follows ? field.heights : PIXI.Texture.WHITE;
+  }
+}
+
+/** Go back to drawing a picture the way Foundry does. */
+function flatten(mesh) {
+  const relief = reliefs.get(mesh);
+  if ( !relief ) return;
+  reliefs.delete(mesh);
+  clearHeights(relief);
+  if ( mesh.destroyed ) return;
+  mesh.off("destroyed", relief.onDestroyed);
+  delete mesh._calculateBounds;
+  if ( mesh.shader.constructor === ReliefShader ) mesh.setShaderClass(relief.shaderClass);
+}
+
+/** Throw away the heights that were made for one tile. */
+function clearHeights(relief) {
+  if ( relief.source ) relief.heights.destroy(true);
+  relief.heights = null;
+  relief.source = "";
+}
+
+/**
+ * Is this tile being placed by hand? It is drawn flat then, so that it lines up with its frame, unless its settings
+ * are open and the GM wants to see what they do.
+ */
+function isHeld(mesh) {
+  const tile = mesh.object;
+  return !!tile?.document && (tile.controlled || tile.isPreview) && foundry.utils.isEmpty(tile.document.apps);
+}
+
+/* -------------------------------------------- */
+/*  The heights of the map                      */
+/* -------------------------------------------- */
+
+/** Keep numbers on the graphics card: one or more for each cell. */
+function numbersTexture(numbers, cols, rows, format, scaleMode) {
+  return new PIXI.Texture(PIXI.BaseTexture.fromBuffer(toHalfFloats(numbers), cols, rows, {
+    format, scaleMode, type: PIXI.TYPES.HALF_FLOAT, alphaMode: PIXI.ALPHA_MODES.NPM, mipmap: PIXI.MIPMAP_MODES.OFF,
+    resourceOptions: { unpackAlignment: 2 }
+  }));
+}
+
+/** Work out the heights of the map on screen, unless they are the same as before. */
+function makeField() {
+  const settings = sceneSettings();
+  const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
+  const across = sceneWidth / size, down = sceneHeight / size;
+  const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));
+  const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength,
+    picture ? [settings.picture, settings.white, settings.black] : null]);
+  if ( field?.source === source ) return;
+  clearField();
+  if ( !strength || (!settings.areas.length && !picture) ) return;
+
+  const { areas, origin, white, black } = settings;
+  const ground = picture ? (cols, rows) => pictureHeights(picture, cols, rows, black, white) : undefined;
+  const map = mapHeights({ across, down, areas, origin, ground });
+  if ( !map.low && !map.high ) return;
+  const near = nearbyHeights(map, (LEAN * strength) / distance);
+  field = {
+    ...map, source, near,
+    sheet: null, // It is on the graphics card from here on, and takes up to 40 MB.
+    heights: numbersTexture(map.sheet, map.cols, map.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR),
+    nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
+  };
+}
+
+function clearField() {
+  field?.heights.destroy(true);
+  field?.nearby.destroy(true);
+  field = null;
+}
+
+/** Load a scene's height picture, and use it once it is there. */
+function loadPicture(picture) {
+  foundry.canvas.loadTexture(picture).then(texture => {
+    if ( texture ) shapeScene();
+    else if ( game.user.isGM ) ui.notifications.warn("GSPX.PictureMissing", { format: { picture } });
+  });
+  return null;
+}
+
+/** The heights in a picture stretched over the map. */
+function pictureHeights(texture, cols, rows, black, white) {
+  const drawing = new OffscreenCanvas(cols, rows).getContext("2d", { willReadFrequently: true });
+  drawing.drawImage(texture.baseTexture.resource.source, 0, 0, cols, rows);
+  return greyHeights(drawing.getImageData(0, 0, cols, rows).data, black, white);
+}
+
+/* -------------------------------------------- */
+/*  A tile's own heights                        */
+/* -------------------------------------------- */
+
+/** The corners of a picture in the scene: top left, top right, bottom right, bottom left. */
+function sceneCorners(mesh) {
+  const { width, height } = mesh.texture;
+  const left = -mesh.anchor.x * width, top = -mesh.anchor.y * height;
+  mesh.transform.updateLocalTransform();
+  const { a, b, c, d, tx, ty } = mesh.transform.localTransform;
+  return [[left, top], [left + width, top], [left + width, top + height], [left, top + height]]
+    .flatMap(([x, y]) => [(a * x) + (c * y) + tx, (b * x) + (d * y) + ty]);
+}
+
+/** Change scene pixels into squares from the map's top left corner. */
+function inSquares(corners) {
+  const { sceneX, sceneY, size } = canvas.dimensions;
+  return corners.map((value, i) => (value - (i % 2 ? sceneY : sceneX)) / size);
+}
+
+/** Work out how a standing tile rises from its outline, unless that is the same as before. */
+function makeHeights(mesh, relief, { shape, slope, direction }, corners) {
+  const { texture } = mesh;
+  const { size, sceneRect } = canvas.dimensions;
+  const across = Math.hypot(corners[2] - corners[0], corners[3] - corners[1]) / size;
+  const down = Math.hypot(corners[6] - corners[0], corners[7] - corners[1]) / size;
+  const tile = { shape, slope, direction, across, down, open: openSides(corners, sceneRect) };
+  const source = JSON.stringify([tile, texture.baseTexture.uid, texture.frame]);
+  if ( relief.source === source ) return;
+  clearHeights(relief);
+
+  // The see-through parts of the picture tell where its outline is.
+  const scale = Math.min(1, MOST_CELLS / (Math.max(texture.width, texture.height) * texture.resolution));
+  const { width: cols, height: rows, minX, minY, maxX, maxY, data } = foundry.canvas.TextureLoader.getTextureAlphaData(texture, scale);
+  const solid = new Uint8Array(cols * rows);
+  for ( let y = minY, i = 0; y < maxY; y++ ) {
+    for ( let x = minX; x < maxX; x++, i++ ) solid[(y * cols) + x] = data[i] >> 7;
+  }
+  relief.heights = numbersTexture(tileRise(solid, cols, rows, tile), cols, rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR);
+  relief.source = source;
+}
+
+/* -------------------------------------------- */
+/*  Drawing                                     */
+/* -------------------------------------------- */
+
+/** The view on the canvas. */
+function currentView(mesh) {
+  const { position, scale } = canvas.stage;
+  const [width, height] = canvas.screenDimensions;
+  const { size, distance } = canvas.dimensions;
+  const still = flat || isHeld(mesh);
+  return { x: position.x, y: position.y, width, height, unit: (size / distance) * scale.x, strength: still ? 0 : strength };
+}
+
+/** Fill in the shader's values for a picture that is about to be drawn. */
+function place(mesh, uniforms) {
+  const relief = reliefs.get(mesh);
+  if ( !relief ) return;
+  const { a, d, tx, ty } = canvas.stage.worldTransform;
+  const { left, top, right, bottom } = canvas.dimensions.sceneRect;
+  const clip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty] : undefined;
+  Object.assign(uniforms, shaderValues(relief.piece, mesh.vertexData, currentView(mesh), clip));
+  const [u0, v0, u1, v1, , , u3, v3] = mesh.uvs;
+  uniforms.reliefArt = [u0, v0, u1 - u0, v1 - v0, u3 - u0, v3 - v0];
+  uniforms.reliefHeights = relief.heights;
+  uniforms.reliefNear = relief.piece.follows ? field.nearby : PIXI.Texture.WHITE;
+}
+
+/** A leaning picture covers more of the screen, so Foundry must not skip drawing it as soon as its true place is off screen. */
+function calculateBounds() {
+  Object.getPrototypeOf(this)._calculateBounds.call(this);
+  const relief = reliefs.get(this);
+  if ( !relief ) return;
+  const { reliefQuad: quad } = shaderValues(relief.piece, this.vertexData, currentView(this));
+  this._bounds.addQuad([0, 4, 8, 12].flatMap(i => [quad[i], quad[i + 1]]));
+}
