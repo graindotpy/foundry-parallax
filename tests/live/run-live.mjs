@@ -573,7 +573,7 @@ try {
       const width = await page.evaluate(async src => (await foundry.canvas.loadTexture(src)).width, src(plan.map)), size = Math.round(width / across);
       const id = await makeScene(folder, src(plan.map), {
         scene: { width: across * size, height: down * size, grid: { size, alpha: 0.2 } }, plan,
-        tiles: plan.tiles.map(t => ({ src: src(t.picture ?? t.tile), at: t.at, elevation: t.elevation ?? (t.overhead ? 20 : 0), rotation: t.rotation ?? 0 }))
+        tiles: (plan.tiles ?? []).map(t => ({ src: src(t.picture ?? t.tile), at: t.at, elevation: t.elevation ?? (t.overhead ? 20 : 0), rotation: t.rotation ?? 0 }))
       });
       await show(id);
       await page.waitForTimeout(1500);
