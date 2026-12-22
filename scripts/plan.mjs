@@ -8,7 +8,7 @@
  *
  * There are no Foundry globals here, so it can be unit tested and used by the preview tool.
  */
-import { inRing, splitParts } from "./relief.mjs";
+import { inRing, splitParts } from "./heights.mjs";
 
 export const MOD = "grainserver-parallax";
 

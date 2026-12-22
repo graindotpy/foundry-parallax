@@ -1,141 +1,13 @@
 /**
- * The maths behind the parallax, with no Foundry globals so it can be unit tested and used by the preview tool.
+ * How high every spot is, worked out from outlines. There are no Foundry globals here, so it can be unit tested and
+ * used by the preview tool.
  *
- * The map is seen by a camera hanging above the middle of the screen. Something that stands above the ground looks as
- * if it leans away from the middle of the screen, more so the higher it is and the further out it is; something below
- * the ground leans towards the middle. A spot p that leans by `lean` is seen at c + (p - c) * (1 + lean), where c is
- * the middle of the screen. Every picture uses the same rule, so things of the same height stay lined up.
- *
- * Positions inside a picture run from 0 to 1, across and down from its top left corner. Heights are in the scene's own
- * units (such as feet), and lengths along the ground are in grid squares.
+ * Heights are in the scene's own units (such as feet), and positions and lengths are in grid squares.
  */
-
-/** How far something one square high leans in the corner of the screen, in squares, at 100% strength. */
-export const LEAN = 0.1;
-
-/** Nothing leans further than this towards the middle of the screen, however deep it is. */
-export const DEEPEST = -0.9;
 
 /** The most cells a map's sheet of heights has, and the most along one side of a square. */
 const MOST_CELLS = 2_500_000;
 const FINEST = 32;
-
-/* -------------------------------------------- */
-/*  The view                                    */
-/* -------------------------------------------- */
-
-/**
- * How the map is seen.
- * @typedef {object} View
- * @property {number} x           The middle of the screen, in screen pixels
- * @property {number} y
- * @property {number} width       The screen's size in pixels
- * @property {number} height
- * @property {number} unit        How many screen pixels one unit of height is (a foot, say) along the ground
- * @property {number} strength    1 is normal, 0 is flat
- */
-
-/**
- * How much something leans for each unit of its height. In the corner of the screen that comes to LEAN times its
- * height, at any zoom: zooming out is like the camera rising.
- * @param {View} view
- */
-export function leanPerUnit({ width, height, unit, strength }) {
-  const corner = Math.hypot(width, height) / 2;
-  return corner > 0 ? (LEAN * strength * unit) / corner : 0;
-}
-
-/**
- * Where a point is inside a picture.
- * @param {ArrayLike<number>} corners   The picture's corners [x, y, ...]: top left, top right, bottom right, bottom left
- * @param {number} x
- * @param {number} y
- * @returns {[number, number]}
- */
-export function toPicture(corners, x, y) {
-  const [ox, oy] = corners;
-  const ax = corners[2] - ox, ay = corners[3] - oy;
-  const bx = corners[6] - ox, by = corners[7] - oy;
-  const area = (ax * by) - (ay * bx);
-  if ( !area ) return [0, 0];
-  const dx = x - ox, dy = y - oy;
-  return [((dx * by) - (dy * bx)) / area, ((ax * dy) - (ay * dx)) / area];
-}
-
-/** The reverse of toPicture. */
-export function fromPicture(corners, u, v) {
-  const [ox, oy] = corners;
-  return [
-    ox + (u * (corners[2] - ox)) + (v * (corners[6] - ox)),
-    oy + (u * (corners[3] - oy)) + (v * (corners[7] - oy))
-  ];
-}
-
-/**
- * The part of the ground that a leaning picture can cover, in the picture's own coordinates.
- * @param {[number, number]} centre   The middle of the screen, inside the picture
- * @param {number} low                The lean of the picture's lowest part
- * @param {number} high               The lean of its highest part
- * @returns {[number, number, number, number]}    left, top, right, bottom
- */
-export function coveredArea([cx, cy], low, high) {
-  const grow = c => {
-    const ends = [low, high].flatMap(lean => [c - (c * (1 + lean)), c + ((1 - c) * (1 + lean))]);
-    return [Math.min(...ends), Math.max(...ends)];
-  };
-  const [left, right] = grow(cx);
-  const [top, bottom] = grow(cy);
-  return [left, top, right, bottom];
-}
-
-/**
- * Everything the shader needs to know about where a picture is in the current view.
- * @param {ArrayLike<number>} corners   The picture's corners on the screen, as for toPicture
- * @param {View} view
- * @param {object} heights
- * @param {number} heights.low          The lowest height in the picture
- * @param {number} heights.high         The highest
- * @param {number} [heights.foot]       The height of the ground that its outline stands on, if it does. Anything lower
- *                                      than that can only be seen within the outline.
- * @param {boolean} [heights.endless]   Does it go on past its edges? Then it is only drawn within them.
- * @returns {{perUnit: number, range: [number, number], centre: number[], quad: number[]}}   How much each unit of
- *   height leans, the least and most anything leans, the middle of the screen, and the corners of the part of the
- *   screen the picture covers: each on the screen, then inside the picture
- */
-export function placePicture(corners, view, { low, high, foot = low, endless = false }) {
-  const perUnit = leanPerUnit(view);
-  const [least, most, own] = [low, high, foot].map(height => Math.max(DEEPEST, height * perUnit));
-  const centre = toPicture(corners, view.x, view.y);
-  const [left, top, right, bottom] = endless ? [0, 0, 1, 1] : coveredArea(centre, own, most);
-  const quad = [[left, top], [right, top], [right, bottom], [left, bottom]]
-    .flatMap(([u, v]) => [...fromPicture(corners, u, v), u, v]);
-  return { perUnit, range: [least, most], centre: [view.x, view.y, ...centre], quad };
-}
-
-/**
- * Which sides of a picture run off the edge of the map? The piece carries on past them, so they are not its foot.
- * @param {ArrayLike<number>} corners   The picture's corners in the scene
- * @param {{left: number, top: number, right: number, bottom: number}} map    The scene's edges
- * @param {number} [slack=2]            How close to the edge counts as on it, in pixels
- * @returns {{top: boolean, right: boolean, bottom: boolean, left: boolean}}
- */
-export function openSides(corners, map, slack = 2) {
-  const off = [
-    (x, y) => x <= map.left + slack, (x, y) => x >= map.right - slack,
-    (x, y) => y <= map.top + slack, (x, y) => y >= map.bottom - slack
-  ];
-  const side = (i, j) => off.some(past => past(corners[2 * i], corners[(2 * i) + 1]) && past(corners[2 * j], corners[(2 * j) + 1]));
-  return { top: side(0, 1), right: side(1, 2), bottom: side(2, 3), left: side(3, 0) };
-}
-
-/** Does a picture lie wholly on the map? Then it is cut off at the map's edge when it leans over it. */
-export function liesOnMap(corners, map, slack = 2) {
-  for ( let i = 0; i < 8; i += 2 ) {
-    if ( (corners[i] < map.left - slack) || (corners[i] > map.right + slack) ) return false;
-    if ( (corners[i + 1] < map.top - slack) || (corners[i + 1] > map.bottom + slack) ) return false;
-  }
-  return true;
-}
 
 /* -------------------------------------------- */
 /*  How a piece rises                           */
@@ -152,7 +24,7 @@ const FAR = 1e12;
  * @param {object} [options]
  * @param {number} [options.cellWidth=1]      The size of a cell, which sets the unit of the result
  * @param {number} [options.cellHeight=1]
- * @param {ReturnType<typeof openSides>} [options.open]   Sides the piece carries on past
+ * @param {{top?: boolean, right?: boolean, bottom?: boolean, left?: boolean}} [options.open]   Sides it carries on past
  * @returns {Float32Array}
  */
 export function edgeDistance(solid, cols, rows, { cellWidth = 1, cellHeight = 1, open = {} } = {}) {
@@ -244,6 +116,30 @@ export function leaningRise(solid, cols, rows, { cellWidth = 1, cellHeight = 1, 
     }
   }
   return rise;
+}
+
+/** How much of a tile's outline stays on the ground, in cells, so that its soft edge does too. */
+const FOOT = 1.5;
+
+/**
+ * How a standing tile rises.
+ * @param {ArrayLike<number|boolean>} solid    For each cell of its picture, row by row: is there anything there?
+ * @param {number} cols
+ * @param {number} rows
+ * @param {object} tile
+ * @param {string} tile.shape           rooted or leaning
+ * @param {number} tile.across          Its size in squares
+ * @param {number} tile.down
+ * @param {number} [tile.slope]
+ * @param {number} [tile.direction]
+ * @param {object} [tile.open]          Sides where it carries on past the map's edge, from openSides
+ * @returns {Float32Array}              0 (the foot) to 1 (the top) for each cell
+ */
+export function tileRise(solid, cols, rows, { shape, across, down, slope, direction, open }) {
+  const cell = { cellWidth: across / cols, cellHeight: down / rows };
+  if ( shape === "leaning" ) return leaningRise(solid, cols, rows, { ...cell, direction });
+  const foot = FOOT * Math.min(cell.cellWidth, cell.cellHeight);
+  return rootedRise(edgeDistance(solid, cols, rows, { ...cell, open }), { slope, foot });
 }
 
 /* -------------------------------------------- */
@@ -382,9 +278,6 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground }) {
   return { heights, cols, rows, cells, low, high };
 }
 
-/** Below this lean a sunken spot can be seen further away than nearbyHeights allows for. */
-export const SKIP_DOWN_TO = -1 / 3;
-
 /**
  * The lowest and highest height that can be seen in each square of a map, allowing for how far things lean. Where both
  * are 0 the map looks flat, so there is nothing to work out.
@@ -420,6 +313,41 @@ export function nearbyHeights({ heights, cols, rows, cells }, lean) {
     }
   }
   return { cols: across, rows: down, range };
+}
+
+/**
+ * Where a picture is in the map's sheet of heights, for Piece.sheet.
+ * @param {ReturnType<typeof mapHeights>} field
+ * @param {ArrayLike<number>} corners    The picture's corners, in squares from the map's top left corner
+ */
+export function placeOnSheet({ cols, rows, cells }, corners) {
+  const [x0, y0, x1, y1, , , x3, y3] = Array.from(corners, (value, i) => (value * cells) / (i % 2 ? rows : cols));
+  return [x0, y0, x1 - x0, y1 - y0, x3 - x0, y3 - y0];
+}
+
+/**
+ * Is any part of the map that is raised or lowered close enough to change how a picture lying there looks?
+ * @param {ReturnType<typeof nearbyHeights>} near
+ * @param {number[]} sheet    From placeOnSheet
+ */
+export function liesNearHeights({ cols, rows, range }, [x, y, ax, ay, bx, by]) {
+  const xs = [x, x + ax, x + bx, x + ax + bx].map(value => Math.floor(value * cols));
+  const ys = [y, y + ay, y + by, y + ay + by].map(value => Math.floor(value * rows));
+  for ( let row = Math.max(0, Math.min(...ys)); row <= Math.min(rows - 1, Math.max(...ys)); row++ ) {
+    for ( let col = Math.max(0, Math.min(...xs)); col <= Math.min(cols - 1, Math.max(...xs)); col++ ) {
+      const at = 2 * ((row * cols) + col);
+      if ( range[at] || range[at + 1] ) return true;
+    }
+  }
+  return false;
+}
+
+/** The heights in a picture, from black to white. */
+export function greyHeights(pixels, black, white) {
+  return Float32Array.from({ length: pixels.length / 4 }, (_, i) => {
+    const bright = ((0.2126 * pixels[4 * i]) + (0.7152 * pixels[(4 * i) + 1]) + (0.0722 * pixels[(4 * i) + 2])) / 255;
+    return black + ((white - black) * bright);
+  });
 }
 
 /** Pack numbers into half floats, the smallest kind that every graphics card can blend between. */

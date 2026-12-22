@@ -2,73 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  LEAN, cellsPerSquare, coveredArea, edgeDistance, fromPicture, inRing, leaningRise, leanPerUnit, liesOnMap, mapHeights,
-  nearbyHeights, openSides, placePicture, rootedRise, splitParts, toHalfFloats, toPicture
-} from "../scripts/relief.mjs";
+  cellsPerSquare, edgeDistance, greyHeights, inRing, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
+  rootedRise, splitParts, tileRise, toHalfFloats
+} from "../scripts/heights.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
-const view = { x: 800, y: 600, width: 1600, height: 1200, unit: 20, strength: 1 }; // 100 pixels a square of 5 feet
 const square = [[2, 2], [8, 2], [8, 8], [2, 8]];
 const heightsOf = (areas, across = 10, down = 10, more = {}) => {
   const field = mapHeights({ across, down, areas: areas.map(area => readArea({ name: "A", ...area })), ...more });
   return { ...field, at: (x, y) => field.heights[(Math.floor(y * field.cells) * field.cols) + Math.floor(x * field.cells)] };
 };
-
-test("something one square high leans a tenth of a square in the corner of the screen, at any zoom", () => {
-  for ( const zoom of [0.25, 1, 3] ) {
-    const lean = 5 * leanPerUnit({ ...view, unit: 20 * zoom });
-    near((lean * 1000) / (100 * zoom), LEAN, 1e-9, `zoom ${zoom}`);
-  }
-  assert.equal(leanPerUnit({ ...view, strength: 0 }), 0);
-  assert.equal(leanPerUnit({ ...view, width: 0, height: 0 }), 0);
-});
-
-test("a raised picture leans away from the middle of the screen and a sunken one towards it", () => {
-  const corners = [1000, 500, 1200, 500, 1200, 700, 1000, 700];
-  const up = placePicture(corners, view, { low: 20, high: 20 }), down = placePicture(corners, view, { low: -20, high: -20 });
-  assert.ok(up.quad[0] > 1000 && down.quad[0] < 1000);
-  near(up.quad[0], 800 + (200 * (1 + (20 * leanPerUnit(view)))), 1e-9);
-});
-
-test("the foot of a standing picture stays put, and a sunken one never shows outside its edges", () => {
-  const corners = [1000, 500, 1200, 500, 1200, 700, 1000, 700];
-  const spots = heights => { const { quad } = placePicture(corners, view, heights); return [quad[0], quad[4]]; };
-  const [left, right] = spots({ low: 0, high: 30, foot: 0 });
-  assert.ok(left <= 1000 && right > 1200);
-  assert.deepEqual(spots({ low: -30, high: 0, foot: 0 }), [1000, 1200]);
-  const [sunkLeft, sunkRight] = spots({ low: -30, high: -10, foot: -10 });
-  assert.ok(sunkLeft < 1000 && sunkRight < 1200, "it moves along with the pit it stands in");
-});
-
-test("a picture that goes on past its edges is only drawn within them", () => {
-  const corners = [0, 0, 1600, 0, 1600, 1200, 0, 1200];
-  const { quad } = placePicture(corners, view, { low: -200, high: -200, endless: true });
-  assert.deepEqual([quad[0], quad[1], quad[8], quad[9]], [0, 0, 1600, 1200]);
-});
-
-test("nothing sinks past the middle of the screen, however deep it is", () => {
-  assert.equal(placePicture([0, 0, 10, 0, 10, 10, 0, 10], view, { low: -1e6, high: 0 }).range[0], -0.9);
-});
-
-test("places in a turned picture go there and back", () => {
-  const corners = [100, 100, 200, 200, 100, 300, 0, 200];
-  assert.deepEqual(toPicture(corners, 200, 200), [1, 0]);
-  const [x, y] = fromPicture(corners, ...toPicture(corners, 90, 210));
-  near(x, 90, 1e-9); near(y, 210, 1e-9);
-  assert.deepEqual(toPicture([5, 5, 5, 5, 5, 5, 5, 5], 7, 7), [0, 0]);
-});
-
-test("the covered area grows on both sides of the middle of the screen", () => {
-  coveredArea([0.5, 2], 0, 0.1).forEach((value, i) => near(value, [-0.05, -0.2, 1.05, 1][i], 1e-9));
-});
-
-test("sides along the map's edge are open, and only a picture wholly on the map is cut off there", () => {
-  const map = { left: 0, top: 0, right: 100, bottom: 100 };
-  assert.deepEqual(openSides([0, 20, 50, 20, 50, 60, 0, 60], map), { top: false, right: false, bottom: false, left: true });
-  assert.deepEqual(openSides([-10, -10, 110, -10, 110, 110, -10, 110], map), { top: true, right: true, bottom: true, left: true });
-  assert.equal(liesOnMap([0, 0, 100, 0, 100, 100, 0, 100], map), true);
-  assert.equal(liesOnMap([-10, 0, 100, 0, 100, 100, -10, 100], map), false);
-});
 
 test("distances to the edge match a slow search", () => {
   const cols = 23, rows = 17, size = { cellWidth: 0.5, cellHeight: 0.75 };
@@ -172,4 +115,24 @@ test("half floats keep heights to a fraction of a foot", () => {
   const unpack = b => ((b & 0x8000) ? -1 : 1) * ((b & 0x7c00) ? (2 ** (((b >> 10) & 31) - 15)) * (1 + ((b & 1023) / 1024)) : 0);
   for ( const value of [0, 1, -1, 0.5, 30, 120.3, -60.7, 1000, 1.9999] ) near(unpack(toHalfFloats([value])[0]), value, Math.abs(value) / 1500);
   assert.equal(unpack(toHalfFloats([1e9])[0]), 65504);
+});
+
+test("a tile's soft edge stays on the ground, unless the tile carries on past the map", () => {
+  const solid = new Uint8Array(400).fill(1), tile = { shape: "rooted", across: 4, down: 4 };
+  const rise = tileRise(solid, 20, 20, tile), open = tileRise(solid, 20, 20, { ...tile, open: { left: true } });
+  assert.deepEqual([rise[0], rise[21], rise[200], open[200], rise[210]].map(Math.round), [0, 0, 0, 1, 1]);
+  near(rise[21], 0, 1e-6, "one cell in from the edge");
+});
+
+test("a picture is found in the sheet of heights, and one far from any heights is left alone", () => {
+  const field = heightsOf([{ height: 50, box: [2, 2, 1, 1] }], 20, 10);
+  const near = nearbyHeights(field, 0.1 / 5);
+  const sheet = (x, y, w, h) => placeOnSheet(field, [x, y, x + w, y, x + w, y + h, x, y + h]);
+  assert.deepEqual(sheet(5, 5, 10, 5), [0.25, 0.5, 0.5, 0, 0, 0.5]);
+  assert.deepEqual([sheet(0, 0, 20, 10), sheet(4, 2, 1, 1), sheet(12, 2, 4, 4), sheet(-9, -9, 3, 3)].map(s => liesNearHeights(near, s)), [true, true, false, false]);
+});
+
+test("a grey picture goes from the height of black to that of white", () => {
+  const [black, grey, white] = greyHeights([0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255], -20, 80);
+  near(black, -20, 1e-4); near(grey, 30, 0.3); near(white, 80, 1e-4);
 });

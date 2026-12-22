@@ -4,34 +4,21 @@
  * Only how a picture is drawn changes. Tiles keep their place, size and settings, so walls, tokens, the grid, light and
  * selecting a tile all work as if everything were flat.
  */
+import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
 import { MOD, isOverhead, readScene, readTile } from "./plan.mjs";
-import {
-  LEAN, SKIP_DOWN_TO, edgeDistance, leaningRise, liesOnMap, mapHeights, nearbyHeights, openSides, placePicture,
-  rootedRise, toHalfFloats
-} from "./relief.mjs";
 import { makeReliefShader } from "./shader.mjs";
+import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const MOST_CELLS = 512;
 
-/** How much of a tile's outline stays on the ground, in cells, so that its soft edge does too. */
-const FOOT = 1.5;
-
 /**
- * A picture with heights.
+ * A picture that is drawn with heights.
  * @typedef {object} Relief
- * @property {PIXI.Texture} heights           The height of every spot in it
- * @property {object|null} field              The heights of the map, when that is what it follows
- * @property {number[]} sheet                 Where the picture is in the heights: its top left corner, then its two sides
- * @property {number} base                    The height, in the scene's units, where the heights are 0
- * @property {number} height                  The height where they are 1
- * @property {number} low                     The lowest and highest height in it
- * @property {number} high
- * @property {number} [foot]                  The height of the ground that its outline stands on, if it does
- * @property {boolean} grounded               Is there ground all around the heights?
- * @property {boolean} endless                Does it go on past its edges?
+ * @property {import("./view.mjs").Piece} piece
+ * @property {PIXI.Texture} heights           Its sheet of heights
+ * @property {string} source                  What its own heights were made from; empty when they are shared
  * @property {boolean} cutOff                 Is it cut off at the edge of the map?
- * @property {string} source                  What its own heights were made from
  * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
  * @property {() => void} onDestroyed         Clears up when Foundry removes the picture
  */
@@ -105,13 +92,16 @@ export function setFlat(value) {
 /**
  * Give a picture heights, or take them away.
  * @param {PrimarySpriteMesh} mesh
- * @param {{shape: string, height?: number, base?: number, slope?: number, direction?: number}|null} piece
+ * @param {{shape: string, height?: number, base?: number, slope?: number, direction?: number}|null} settings
  */
-function shape(mesh, piece) {
+function shape(mesh, settings) {
   if ( mesh.destroyed ) return;
   const corners = sceneCorners(mesh);
-  const follows = piece?.shape === "auto";
-  if ( !piece || !strength || !mesh.texture?.valid || (follows && !nearHeights(corners)) ) return flatten(mesh);
+  const follows = settings?.shape === "auto";
+  const sheet = (follows && field) ? placeOnSheet(field, inSquares(corners)) : null;
+  if ( !settings || !strength || !mesh.texture?.valid || (follows && !(sheet && liesNearHeights(field.near, sheet))) ) {
+    return flatten(mesh);
+  }
   let relief = reliefs.get(mesh);
   if ( !relief ) {
     ReliefShader ??= makeReliefShader(place);
@@ -122,30 +112,15 @@ function shape(mesh, piece) {
     mesh._calculateBounds = calculateBounds;
   }
 
-  const { sceneRect } = canvas.dimensions;
-  relief.cutOff = liesOnMap(corners, sceneRect);
-  if ( follows ) {
-    clearHeights(relief);
-    const [x0, y0] = onSheet(corners[0], corners[1]);
-    const [x1, y1] = onSheet(corners[2], corners[3]);
-    const [x2, y2] = onSheet(corners[6], corners[7]);
-    const { heights, low, high } = field;
-    return Object.assign(relief, {
-      field, heights, low, high, base: 0, height: 1, foot: undefined, grounded: true, endless: false,
-      sheet: [x0, y0, x1 - x0, y1 - y0, x2 - x0, y2 - y0]
-    });
+  relief.cutOff = liesOnMap(corners, canvas.dimensions.sceneRect);
+  relief.piece = follows ? followingPiece(field, sheet) : standingPiece(settings);
+  if ( ["rooted", "leaning"].includes(settings.shape) ) {
+    if ( !relief.source || !isHeld(mesh) ) makeHeights(mesh, relief, settings, corners);
   }
-  const { base = 0, height } = piece;
-  const even = ["level", "backdrop"].includes(piece.shape);
-  Object.assign(relief, {
-    field: null, base, height, low: even ? height : Math.min(base, height), high: even ? height : Math.max(base, height),
-    foot: even ? undefined : base, grounded: !even, endless: piece.shape === "backdrop", sheet: [0, 0, 1, 0, 0, 1]
-  });
-  if ( even ) {
+  else {
     clearHeights(relief);
-    relief.heights = PIXI.Texture.WHITE;
+    relief.heights = follows ? field.heights : PIXI.Texture.WHITE;
   }
-  else if ( !isHeld(mesh) || !relief.heights ) makeHeights(mesh, relief, piece, corners, openSides(corners, sceneRect));
 }
 
 /** Go back to drawing a picture the way Foundry does. */
@@ -206,7 +181,7 @@ function makeField() {
   if ( !map.low && !map.high ) return;
   const near = nearbyHeights(map, (LEAN * strength) / distance);
   field = {
-    source, low: map.low, high: map.high, cells: map.cells, cols: map.cols, rows: map.rows, near,
+    ...map, source, near,
     heights: numbersTexture(map.heights, map.cols, map.rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR),
     nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
   };
@@ -227,37 +202,11 @@ function loadPicture(picture) {
   return null;
 }
 
-/** The heights in a picture stretched over the map, from black to white. */
+/** The heights in a picture stretched over the map. */
 function pictureHeights(texture, cols, rows, black, white) {
   const drawing = new OffscreenCanvas(cols, rows).getContext("2d", { willReadFrequently: true });
   drawing.drawImage(texture.baseTexture.resource.source, 0, 0, cols, rows);
-  const { data } = drawing.getImageData(0, 0, cols, rows);
-  return Float32Array.from({ length: cols * rows }, (_, i) => {
-    const bright = ((0.2126 * data[4 * i]) + (0.7152 * data[(4 * i) + 1]) + (0.0722 * data[(4 * i) + 2])) / 255;
-    return black + ((white - black) * bright);
-  });
-}
-
-/** Where a point of the scene is in the sheet of heights, from 0 to 1. */
-function onSheet(x, y) {
-  const { sceneX, sceneY, size } = canvas.dimensions;
-  return [((x - sceneX) / size) * (field.cells / field.cols), ((y - sceneY) / size) * (field.cells / field.rows)];
-}
-
-/** Is any part of the map that is raised or lowered close enough to change how this picture looks? */
-function nearHeights(corners) {
-  if ( !field ) return false;
-  const { cols, rows, range } = field.near;
-  const spots = [0, 2, 4, 6].map(i => onSheet(corners[i], corners[i + 1]));
-  const [left, right] = [Math.min, Math.max].map(most => Math.floor(most(...spots.map(spot => spot[0])) * cols));
-  const [top, bottom] = [Math.min, Math.max].map(most => Math.floor(most(...spots.map(spot => spot[1])) * rows));
-  for ( let y = Math.max(0, top); y <= Math.min(rows - 1, bottom); y++ ) {
-    for ( let x = Math.max(0, left); x <= Math.min(cols - 1, right); x++ ) {
-      const at = 2 * ((y * cols) + x);
-      if ( range[at] || range[at + 1] ) return true;
-    }
-  }
-  return false;
+  return greyHeights(drawing.getImageData(0, 0, cols, rows).data, black, white);
 }
 
 /* -------------------------------------------- */
@@ -274,29 +223,31 @@ function sceneCorners(mesh) {
     .flatMap(([x, y]) => [(a * x) + (c * y) + tx, (b * x) + (d * y) + ty]);
 }
 
+/** Change scene pixels into squares from the map's top left corner. */
+function inSquares(corners) {
+  const { sceneX, sceneY, size } = canvas.dimensions;
+  return corners.map((value, i) => (value - (i % 2 ? sceneY : sceneX)) / size);
+}
+
 /** Work out how a standing tile rises from its outline, unless that is the same as before. */
-function makeHeights(mesh, relief, piece, corners, open) {
+function makeHeights(mesh, relief, { shape, slope, direction }, corners) {
   const { texture } = mesh;
-  const { size } = canvas.dimensions;
+  const { size, sceneRect } = canvas.dimensions;
   const across = Math.hypot(corners[2] - corners[0], corners[3] - corners[1]) / size;
   const down = Math.hypot(corners[6] - corners[0], corners[7] - corners[1]) / size;
-  const source = JSON.stringify([piece.shape, piece.slope, piece.direction, texture.baseTexture.uid, texture.frame, across, down, open]);
+  const tile = { shape, slope, direction, across, down, open: openSides(corners, sceneRect) };
+  const source = JSON.stringify([tile, texture.baseTexture.uid, texture.frame]);
   if ( relief.source === source ) return;
   clearHeights(relief);
 
   // The see-through parts of the picture tell where its outline is.
   const scale = Math.min(1, MOST_CELLS / (Math.max(texture.width, texture.height) * texture.resolution));
-  const alpha = foundry.canvas.TextureLoader.getTextureAlphaData(texture, scale);
-  const { width: cols, height: rows, minX, minY, maxX, maxY, data } = alpha;
+  const { width: cols, height: rows, minX, minY, maxX, maxY, data } = foundry.canvas.TextureLoader.getTextureAlphaData(texture, scale);
   const solid = new Uint8Array(cols * rows);
   for ( let y = minY, i = 0; y < maxY; y++ ) {
     for ( let x = minX; x < maxX; x++, i++ ) solid[(y * cols) + x] = data[i] >> 7;
   }
-  const cell = { cellWidth: across / cols, cellHeight: down / rows };
-  const rise = (piece.shape === "leaning") ? leaningRise(solid, cols, rows, { ...cell, direction: piece.direction })
-    : rootedRise(edgeDistance(solid, cols, rows, { ...cell, open }),
-      { slope: piece.slope, foot: FOOT * Math.min(cell.cellWidth, cell.cellHeight) });
-  relief.heights = numbersTexture(rise, cols, rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR);
+  relief.heights = numbersTexture(tileRise(solid, cols, rows, tile), cols, rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR);
   relief.source = source;
 }
 
@@ -304,7 +255,7 @@ function makeHeights(mesh, relief, piece, corners, open) {
 /*  Drawing                                     */
 /* -------------------------------------------- */
 
-/** The view on the canvas, for placePicture. */
+/** The view on the canvas. */
 function currentView(mesh) {
   const { position, scale } = canvas.stage;
   const [width, height] = canvas.screenDimensions;
@@ -317,23 +268,14 @@ function currentView(mesh) {
 function place(mesh, uniforms) {
   const relief = reliefs.get(mesh);
   if ( !relief ) return;
-  const { perUnit, range, centre, quad } = placePicture(mesh.vertexData, currentView(mesh), relief);
-  const { worldTransform: { a, d, tx, ty } } = canvas.stage;
-  const [u0, v0, u1, v1, , , u3, v3] = mesh.uvs;
+  const { a, d, tx, ty } = canvas.stage.worldTransform;
   const { left, top, right, bottom } = canvas.dimensions.sceneRect;
-  uniforms.reliefHeights = relief.heights;
-  uniforms.reliefNear = relief.field?.nearby ?? PIXI.Texture.WHITE;
+  const clip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty] : undefined;
+  Object.assign(uniforms, shaderValues(relief.piece, mesh.vertexData, currentView(mesh), clip));
+  const [u0, v0, u1, v1, , , u3, v3] = mesh.uvs;
   uniforms.reliefArt = [u0, v0, u1 - u0, v1 - v0, u3 - u0, v3 - v0];
-  uniforms.reliefSheet = relief.sheet;
-  uniforms.reliefQuad = quad;
-  uniforms.reliefScale = [perUnit * relief.base, perUnit * (relief.height - relief.base)];
-  uniforms.reliefRange = range;
-  uniforms.reliefCentre = centre;
-  uniforms.reliefClip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty]
-    : [-1e6, -1e6, 1e6, 1e6];
-  uniforms.reliefSkip = !!relief.field && (range[0] >= SKIP_DOWN_TO);
-  uniforms.reliefGrounded = relief.grounded;
-  uniforms.reliefEndless = relief.endless;
+  uniforms.reliefHeights = relief.heights;
+  uniforms.reliefNear = relief.piece.follows ? field.nearby : PIXI.Texture.WHITE;
 }
 
 /** A leaning picture covers more of the screen, so Foundry must not skip drawing it as soon as its true place is off screen. */
@@ -341,6 +283,6 @@ function calculateBounds() {
   Object.getPrototypeOf(this)._calculateBounds.call(this);
   const relief = reliefs.get(this);
   if ( !relief ) return;
-  const { quad } = placePicture(this.vertexData, currentView(this), relief);
+  const { reliefQuad: quad } = shaderValues(relief.piece, this.vertexData, currentView(this));
   this._bounds.addQuad([0, 4, 8, 12].flatMap(i => [quad[i], quad[i + 1]]));
 }
