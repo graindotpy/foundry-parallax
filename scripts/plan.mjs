@@ -93,12 +93,12 @@ function readShape(data) {
  *   parts: [number, number][][][]}|null}    Null when there is nothing to draw. Each part is a ring and the holes in it.
  */
 export function readArea(data) {
-  const shape = data.shape || "level";
+  const shape = data?.shape || "level";
   if ( !AREA_SHAPES.includes(shape) ) return null;
   const parts = [
-    ...splitParts(many(data.outline, isRing) ?? []),
-    ...(many(data.circle, isCircle) ?? []).map(circle => [circleRing(circle)]),
-    ...(many(data.box, isBox) ?? []).map(box => [boxRing(box)])
+    ...splitParts(many(data?.outline, isRing) ?? []),
+    ...(many(data?.circle, isCircle) ?? []).map(circle => [circleRing(circle)]),
+    ...(many(data?.box, isBox) ?? []).map(box => [boxRing(box)])
   ];
   return parts.length ? { name: data.name, ...readShape({ ...data, shape }), parts } : null;
 }
@@ -174,6 +174,9 @@ function describeArea(data) {
   return { name: data.name, ...tidy({ ...data, shape: data.shape || "level" }), ...Object.fromEntries(outlines) };
 }
 
+/** The areas in a scene's flags, tidied up. */
+const savedAreas = saved => (Array.isArray(saved.areas) ? saved.areas : []).filter(readArea).map(describeArea);
+
 function describeTile(tile) {
   const shape = tile.flags?.[MOD]?.shape || "auto";
   return AREA_SHAPES.includes(shape) ? tidy(tile.flags[MOD]) : { shape };
@@ -197,7 +200,7 @@ export function readPlan(scene, map) {
     units,
     map: fileName(scene.background?.src),
     ...Object.fromEntries(settings.map(key => [key, saved[key]])),
-    areas: (Array.isArray(saved.areas) ? saved.areas : []).map(describeArea),
+    areas: savedAreas(saved),
     tiles: Array.from(scene.tiles, tile => ({
       tile: tile._id,
       picture: fileName(tile.texture.src),
@@ -209,6 +212,13 @@ export function readPlan(scene, map) {
       ...describeTile(tile)
     }))
   };
+}
+
+/** Write a plan as text, with each area and each tile on a line of its own. */
+export function writePlan(plan) {
+  const write = value => (Array.isArray(value) && (value[0]?.constructor === Object))
+    ? `[\n${value.map(item => `    ${JSON.stringify(item)}`).join(",\n")}\n  ]` : JSON.stringify(value);
+  return `{\n${Object.entries(plan).map(([key, value]) => `  ${JSON.stringify(key)}: ${write(value)}`).join(",\n")}\n}\n`;
 }
 
 /* -------------------------------------------- */
@@ -273,18 +283,18 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   const settings = { origin: [0, 0], backdrop: 0, picture: "", white: 0, black: 0 };
   for ( const [key, initial] of Object.entries(settings) ) {
     if ( plan[key] === undefined ) {
-      if ( replace && (saved[key] !== undefined) ) flags[key] = initial;
+      if ( replace && (String(saved[key] ?? initial) !== String(initial)) ) flags[key] = initial;
       continue;
     }
     const value = plan[key] ?? initial;
     const fits = (key === "origin") ? isPoint(value) : (key === "picture") ? (typeof value === "string") : isNumber(value);
-    if ( fits ) flags[key] = value;
-    else problem((key === "origin") ? "Origin" : "Number", { item: "plan", key, value: JSON.stringify(value) });
+    if ( fits && (String(value) !== String(saved[key] ?? initial)) ) flags[key] = value;
+    else if ( !fits ) problem((key === "origin") ? "Origin" : "Number", { item: "plan", key, value: JSON.stringify(value) });
   }
   const origin = flags.origin ?? readScene(saved).origin;
 
   // The areas.
-  const before = new Map((Array.isArray(saved.areas) ? saved.areas : []).map(area => [area.name, area]));
+  const before = new Map(savedAreas(saved).map(area => [area.name, area]));
   const after = new Map(replace ? [] : before);
   const report = { added: [], changed: [], removed: [], tiles: [], warnings: [] };
   const seen = new Set();
@@ -300,9 +310,9 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
       continue;
     }
 
-    const area = { ...before.get(name), ...given };
-    area.shape ||= "level";
+    const area = { shape: "level", ...before.get(name), ...given };
     checkShape(given, area.shape, AREA_SHAPES, name, problem);
+    if ( !AREA_SHAPES.includes(area.shape) ) continue;
     if ( !isNumber(area.height) && !("height" in given) ) problem("NoHeight", { item: name });
     for ( const key of OUTLINES ) {
       if ( given[key] && !many(given[key], OUTLINE_TESTS[key]) ) problem(`Bad.${key}`, { item: name });
@@ -320,11 +330,11 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   }
   for ( const name of before.keys() ) {
     if ( !after.has(name) ) report.removed.push(name);
-    else if ( JSON.stringify(describeArea(before.get(name))) !== JSON.stringify(after.get(name)) ) report.changed.push(name);
+    else if ( JSON.stringify(before.get(name)) !== JSON.stringify(after.get(name)) ) report.changed.push(name);
   }
   report.added.push(...[...after.keys()].filter(name => !before.has(name)));
   const areas = [...after.values()];
-  if ( JSON.stringify([...before.values()].map(describeArea)) !== JSON.stringify(areas) ) flags.areas = areas;
+  if ( JSON.stringify([...before.values()]) !== JSON.stringify(areas) ) flags.areas = areas;
 
   // The tiles.
   const tiles = Array.from(scene.tiles);

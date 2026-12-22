@@ -1,0 +1,184 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { MOD, PlanError, changePlan, fileName, readArea, readPlan, readScene, readTile, writePlan } from "../scripts/plan.mjs";
+
+/** A map of 30 by 20 squares with a margin of 5 squares around it, two floor tiles and an overhead one. */
+const map = { x: 500, y: 500, width: 3000, height: 2000 };
+const tile = (_id, src, [x, y, width, height], elevation = 0, flags = {}) => ({
+  _id, texture: { src }, x: 500 + (x * 100), y: 500 + (y * 100), width: width * 100, height: height * 100,
+  elevation, rotation: 0, hidden: false, flags
+});
+const makeScene = (flags = {}, extra = {}) => ({
+  _id: "scene1", name: "Frozen Throne", background: { src: "worlds/w/The%20Throne.webp" },
+  grid: { size: 100, distance: 5, units: "ft" }, foregroundElevation: 20, tokens: [],
+  tiles: [tile("t1", "art/chains.webp", [5, 8, 4, 6], 20), tile("t2", "art/rug.webp", [10, 10, 2, 2]), tile("t3", "art/rug.webp", [20, 10, 2, 2])],
+  flags: { [MOD]: flags }, ...extra
+});
+const pit = { name: "Pit", height: -40, outline: [[1, 1], [5, 1], [5, 5], [1, 5]] };
+
+/** Put a change back into the scene, as Foundry would. */
+function save(scene, { flags, tiles }) {
+  const next = structuredClone(scene);
+  Object.assign(next.flags[MOD], flags);
+  for ( const { _id, flags } of tiles ) {
+    const found = next.tiles.find(t => t._id === _id);
+    found.flags[MOD] = { ...found.flags[MOD], ...flags[MOD] };
+  }
+  return next;
+}
+
+/** The keys of the problems with a plan. */
+function problems(plan, scene = makeScene(), options) {
+  try { changePlan(scene, map, plan, options); }
+  catch ( error ) {
+    assert.ok(error instanceof PlanError, error.stack);
+    return error.problems.map(problem => problem.key);
+  }
+  return [];
+}
+
+test("a plan lists the scene, its areas and every tile, in squares from the map's corner", () => {
+  const plan = readPlan(makeScene({ areas: [pit] }), map);
+  assert.deepEqual([plan.scene, plan.size, plan.square, plan.units, plan.map], ["Frozen Throne", [30, 20], 5, "ft", "The Throne.webp"]);
+  assert.deepEqual(plan.areas, [{ name: "Pit", shape: "level", height: -40, outline: pit.outline }]);
+  assert.deepEqual(plan.tiles[0], { tile: "t1", picture: "chains.webp", at: [5, 8, 4, 6], elevation: 20, overhead: true, shape: "auto" });
+  assert.equal(plan.tiles[1].overhead, false);
+});
+
+test("areas and tiles are added, and the same plan again changes nothing", () => {
+  const plan = { areas: [pit], tiles: [{ tile: "chains.webp", shape: "level", height: 30 }] };
+  const scene = makeScene();
+  const change = changePlan(scene, map, plan);
+  assert.deepEqual(change.report, { added: ["Pit"], changed: [], removed: [], tiles: ["chains.webp"], warnings: [] });
+  assert.deepEqual(change.tiles, [{ _id: "t1", flags: { [MOD]: { shape: "level", height: 30, base: null, slope: null, direction: null } } }]);
+  const saved = save(scene, change);
+  assert.deepEqual(changePlan(saved, map, plan), { flags: {}, tiles: [], report: { added: [], changed: [], removed: [], tiles: [], warnings: [] } });
+});
+
+test("a plan that was read can be sent back as it is", () => {
+  const scene = save(makeScene(), changePlan(makeScene(), map, {
+    origin: [2, 3], backdrop: -100, areas: [pit, { name: "Rock", shape: "rooted", slope: 2, height: 10, circle: [9, 9, 2] }],
+    tiles: [{ tile: "t1", shape: "leaning", height: 20, direction: 45 }]
+  }));
+  for ( const options of [{}, { replace: true }] ) {
+    const { flags, tiles } = changePlan(scene, map, readPlan(scene, map), options);
+    assert.deepEqual([flags, tiles], [{}, []]);
+  }
+});
+
+test("only the settings that a plan mentions change", () => {
+  const scene = makeScene({ areas: [pit, { name: "Rock", shape: "rooted", slope: 2, height: 10, circle: [9, 9, 2] }] });
+  const { flags, report } = changePlan(scene, map, { areas: [{ name: "Rock", height: 15 }] });
+  assert.deepEqual(report.changed, ["Rock"]);
+  assert.deepEqual(flags.areas, [{ ...pit, shape: "level" }, { name: "Rock", shape: "rooted", slope: 2, height: 15, circle: [9, 9, 2] }]);
+});
+
+test("areas can be removed, one at a time or by replacing the plan", () => {
+  const scene = makeScene({ areas: [pit, { ...pit, name: "Old pit" }], backdrop: -50 });
+  scene.tiles[0].flags[MOD] = { shape: "level", height: 30 };
+  const one = changePlan(scene, map, { areas: [{ name: "Old pit", remove: true }] });
+  assert.deepEqual([one.report.removed, one.flags.areas.map(area => area.name), one.tiles], [["Old pit"], ["Pit"], []]);
+  const all = changePlan(scene, map, { areas: [{ ...pit, name: "New pit" }] }, { replace: true });
+  assert.deepEqual([all.report.added, all.report.removed, all.report.tiles, all.flags.backdrop], [["New pit"], ["Pit", "Old pit"], ["chains.webp"], 0]);
+  assert.equal(all.tiles[0].flags[MOD].shape, "auto");
+});
+
+test("the order of a replaced plan is kept, because later areas lie on top", () => {
+  const rock = { name: "Rock", shape: "rooted", height: 10, circle: [3, 3, 1] };
+  const scene = makeScene({ areas: [rock, pit] });
+  const { flags } = changePlan(scene, map, { areas: [pit, rock] }, { replace: true });
+  assert.deepEqual(flags.areas.map(area => area.name), ["Pit", "Rock"]);
+});
+
+test("a picture's name changes every tile that uses it", () => {
+  const { tiles } = changePlan(makeScene(), map, { tiles: [{ tile: "rug.webp", shape: "flat" }] });
+  assert.deepEqual(tiles.map(t => t._id), ["t2", "t3"]);
+});
+
+test("changing a shape clears the settings that only the old one used", () => {
+  const scene = makeScene({ areas: [{ name: "Ramp", shape: "leaning", direction: 90, height: 10, box: [1, 1, 4, 2] }] });
+  scene.tiles[0].flags[MOD] = { shape: "leaning", height: 20, direction: 90 };
+  const { flags, tiles } = changePlan(scene, map, { areas: [{ name: "Ramp", shape: "level" }], tiles: [{ tile: "t1", shape: "level" }] });
+  assert.equal("direction" in flags.areas[0], false);
+  assert.deepEqual([tiles[0].flags[MOD].height, tiles[0].flags[MOD].direction], [20, null]);
+});
+
+test("every mistake is reported at once, and nothing is changed", () => {
+  assert.deepEqual(problems([]), ["NotAPlan"]);
+  assert.deepEqual(problems({ areas: {} }), ["NotAPlan"]);
+  assert.deepEqual(problems({ area: [] }), ["Unknown"]);
+  assert.deepEqual(problems({ size: [31, 23] }), ["OtherMap"]);
+  assert.deepEqual(problems({ origin: 3, backdrop: "deep" }), ["Origin", "Number"]);
+  assert.deepEqual(problems({ areas: [{ height: 5 }, null] }), ["NoName", "NoName"]);
+  assert.deepEqual(problems({ areas: [pit, pit] }), ["SameName"]);
+  assert.deepEqual(problems({ areas: [{ ...pit, heigth: 5 }] }), ["Unknown"]);
+  assert.deepEqual(problems({ areas: [{ ...pit, height: "40 ft" }] }), ["Number"]);
+  assert.deepEqual(problems({ areas: [{ name: "Pit", outline: pit.outline }] }), ["NoHeight"]);
+  assert.deepEqual(problems({ areas: [{ ...pit, shape: "round" }] }), ["Shape"]);
+  assert.deepEqual(problems({ areas: [{ ...pit, slope: 2 }] }), ["NotForShape"]);
+  assert.deepEqual(problems({ areas: [{ name: "Pit", height: 5 }] }), ["NoOutline"]);
+  assert.deepEqual(problems({ areas: [{ ...pit, outline: [[1, 1], [2, 2]] }] }), ["Bad.outline"]);
+  assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [1, 1, 0], box: [1, 1, 2] }] }), ["Bad.circle", "Bad.box"]);
+  assert.deepEqual(problems({ areas: [{ name: "Pit", remove: true }] }), ["NoSuchArea"]);
+  assert.deepEqual(problems({ tiles: [{ tile: "chain.webp", shape: "level", height: 5 }] }), ["NoSuchTile"]);
+  assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "level" }] }), ["NoHeight"]);
+  assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "auto", slope: 1 }] }), ["NotForShape"]);
+});
+
+test("positions in pixels are caught, and an area may run off the map's edge", () => {
+  assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [900, 700, 50] }] }), ["OffTheMap"]);
+  assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [-1, 3, 2] }] }), []);
+  assert.deepEqual(problems({ origin: [20, 0], areas: [{ name: "A", height: 5, circle: [12, 3, 1] }] }), ["OffTheMap"]);
+});
+
+test("a token on a raised or lowered floor gives a warning", () => {
+  const tokens = [{ name: "Ghoul", x: 700, y: 700, width: 1, height: 1 }, { name: "Guard", x: 2000, y: 700, width: 1, height: 1 }];
+  const { report } = changePlan(makeScene({}, { tokens }), map, { areas: [pit] });
+  assert.deepEqual(report.warnings, [{ key: "TokenOnArea", data: { token: "Ghoul", area: "Pit" } }]);
+  const ring = { ...pit, outline: [pit.outline, [[2, 2], [4, 2], [4, 4], [2, 4]]] };
+  assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [ring] }).report.warnings, []);
+});
+
+test("floor tiles follow the map, and overhead tiles stay flat unless they are told otherwise", () => {
+  assert.deepEqual(readTile(undefined, false), { shape: "auto" });
+  assert.equal(readTile(undefined, true), null);
+  assert.equal(readTile({ shape: "flat" }, false), null);
+  assert.equal(readTile({ shape: "level", height: 0 }, true), null);
+  assert.deepEqual(readTile({ shape: "leaning", height: "15", direction: -90, slope: 3, base: null }, true), { shape: "leaning", height: 15, direction: 270 });
+});
+
+test("saved settings that make no sense are left out instead of breaking the scene", () => {
+  const areas = [null, 5, {}, { name: "A", shape: "odd", height: 3, circle: [1, 1, 1] }, { ...pit, outline: "x" }];
+  assert.deepEqual(readScene({ areas, origin: "x", backdrop: null }), { areas: [], origin: [0, 0], backdrop: 0, picture: "", white: 0, black: 0 });
+  assert.deepEqual(readPlan(makeScene({ areas }), map).areas, []);
+  assert.equal(readArea({ name: "Two", height: 3, circle: [[1, 1, 1], [5, 5, 1]] }).parts.length, 2);
+});
+
+test("file names are read from paths and web addresses", () => {
+  assert.equal(fileName("a/b/The%20Throne.webp?123"), "The Throne.webp");
+  assert.equal(fileName("a/100%.webp"), "100%.webp");
+  assert.equal(fileName(null), "");
+});
+
+test("a written plan has one line for each area and tile, and reads back the same", () => {
+  const plan = readPlan(makeScene({ areas: [pit, { ...pit, name: "Two" }] }), map);
+  const text = writePlan(plan);
+  assert.deepEqual(JSON.parse(text), plan);
+  assert.equal(text.split("\n").filter(line => line.includes('"name"')).length, 2);
+});
+
+test("every string the code uses is in the language file", () => {
+  const strings = JSON.parse(readFileSync(new URL("../lang/en.json", import.meta.url)));
+  const code = ["labels", "main", "pieces", "plan", "sheets"].map(name => readFileSync(new URL(`../scripts/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const keys = [
+    ...[...code.matchAll(/["`]GSPX\.([\w.]+)["`]/g)].map(match => match[1]),
+    ...[...code.matchAll(/\b(?:say|button)\("([\w.]+)"/g)].map(match => match[1]),
+    ...[...code.matchAll(/\bproblem\((?:\([^)]*\) \? )?"(\w+)"/g)].map(match => `Problem.${match[1]}`),
+    ...["outline", "circle", "box"].map(key => `Problem.Bad.${key}`),
+    ...["auto", "flat", "level", "rooted", "leaning"].map(shape => `Shape.${shape}`)
+  ];
+  assert.ok(keys.length > 40);
+  const find = key => key.split(".").reduce((at, part) => at?.[part], strings.GSPX);
+  assert.deepEqual(keys.filter(key => typeof find(key) !== "string"), []);
+});
