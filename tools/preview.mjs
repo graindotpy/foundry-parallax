@@ -1,7 +1,7 @@
 /**
  * Shows a map with its parallax without Foundry, to try heights out before they go anywhere near a world:
  *
- *   node tools/preview.mjs plan.json [--pictures folder] [--out page.html] [--shot view]...
+ *   node tools/preview.mjs plan.json [--scene scene.json] [--pictures folder] [--out page.html] [--shot view]...
  *
  * It checks the plan the way the module does and makes one web page that needs nothing else. The page draws with the
  * module's own maths and shader, so the map looks as it will in Foundry. README.md says more.
@@ -29,36 +29,44 @@ function inWords(group, { key, data }) {
 
 /**
  * Check a plan and fill in what it leaves out.
- * @param {object} plan    As api.read gives it. Without Foundry it also needs a size, and a tile needs its place ("at").
- * @returns {{plan: object, warnings: string[]}}
+ * @param {object} plan             As api.read gives it. It also needs a size, and each tile its place ("at"), unless it is
+ *                                  for a scene.
+ * @param {object} [scene=plan]     What api.read gave for the scene that the plan is for. The plan is used on that, so it only
+ *                                  has to hold what it changes.
+ * @returns {{plan: object, warnings: string[], report: object}}    With what the plan changes, from changePlan
  * @throws {Error} With everything that is wrong with the plan
  */
-export function checkPlan(plan) {
-  if ( !Array.isArray(plan?.size) ) throw new Error('The plan needs the size of the map in squares, such as "size": [30, 20].');
-  const [across, down] = plan.size, warnings = [];
-  const placed = (plan.tiles ?? []).filter(tile => {
+export function checkPlan(plan, scene = plan) {
+  if ( !Array.isArray(scene?.size) ) throw new Error('The plan needs the size of the map in squares, such as "size": [30, 20].');
+  const [across, down] = scene.size, warnings = [];
+  const placed = (scene.tiles ?? []).filter(tile => {
     if ( !Array.isArray(tile.at) ) warnings.push(`${tile.picture ?? tile.tile}: left out, because it has no place: "at": [across, down, width, height] in squares.`);
     return Array.isArray(tile.at);
   });
-  const scene = {
-    _id: plan.id ?? "preview", name: plan.scene ?? "Map", flags: {}, tokens: [], foregroundElevation: 0,
-    background: { src: plan.map ?? "" }, grid: { size: 1, distance: plan.square ?? 5, units: plan.units ?? "ft" }
+  const data = {
+    _id: scene.id ?? "preview", name: scene.scene ?? "Map", flags: { [MOD]: {} }, tokens: [], foregroundElevation: 0,
+    background: { src: scene.map ?? "" }, grid: { size: 1, distance: scene.square ?? 5, units: scene.units ?? "ft" }
   };
-  scene.tiles = placed.map(({ tile, picture, at: [x, y, width, height], rotation = 0, elevation, overhead }) => ({
-    _id: tile, texture: { src: picture ?? tile }, x, y, width, height, rotation, flags: {},
-    elevation: elevation ?? (overhead ? scene.grid.distance * 4 : 0)
+  data.tiles = placed.map(({ tile, picture, at: [x, y, width, height], rotation = 0, elevation, overhead, hidden = false }) => ({
+    _id: tile, texture: { src: picture ?? tile }, x, y, width, height, rotation, hidden, flags: {},
+    elevation: elevation ?? (overhead ? data.grid.distance * 4 : 0)
   }));
   const map = { x: 0, y: 0, width: across, height: down };
+  const use = wanted => {
+    const { flags, tiles, report } = changePlan(data, map, wanted);
+    Object.assign(data.flags[MOD], flags);
+    for ( const { _id, flags } of tiles ) data.tiles.find(tile => tile._id === _id).flags = flags;
+    return report;
+  };
   try {
-    const { flags, tiles } = changePlan(scene, map, { ...plan, tiles: placed });
-    scene.flags[MOD] = flags;
-    for ( const { _id, flags } of tiles ) scene.tiles.find(tile => tile._id === _id).flags = flags;
+    let report = use({ ...scene, tiles: placed });
+    if ( plan !== scene ) report = use(plan);
+    return { plan: readPlan(data, map), warnings, report };
   }
   catch ( error ) {
     if ( !(error instanceof PlanError) ) throw error;
     throw new Error(error.problems.map(problem => inWords("Problem", problem)).join("\n"));
   }
-  return { plan: readPlan(scene, map), warnings };
 }
 
 /** A script without its imports and exports, because they all go into one page. Git can give its lines Windows endings. */
@@ -97,16 +105,18 @@ function takePicture(page, look, file) {
   throw new Error("Taking pictures needs Chrome. Put its path in the environment variable CHROME.");
 }
 
+const readJson = file => JSON.parse(readFileSync(file, "utf8"));
+
 function main() {
   const { values, positionals: [file] } = parseArgs({
     allowPositionals: true,
-    options: { pictures: { type: "string" }, out: { type: "string" }, shot: { type: "string", multiple: true, default: [] } }
+    options: { scene: { type: "string" }, pictures: { type: "string" }, out: { type: "string" }, shot: { type: "string", multiple: true, default: [] } }
   });
-  if ( !file ) throw new Error("Which plan? node tools/preview.mjs plan.json [--pictures folder] [--out page.html] [--shot view]...");
-  const { plan, warnings } = checkPlan(JSON.parse(readFileSync(file, "utf8")));
+  if ( !file ) throw new Error("Which plan? node tools/preview.mjs plan.json [--scene scene.json] [--pictures folder] [--out page.html] [--shot view]...");
+  const { plan, warnings, report } = checkPlan(readJson(file), values.scene && readJson(values.scene));
 
-  const folder = values.pictures ?? path.dirname(file), pictures = {};
-  for ( const name of new Set([plan.map, fileName(plan.picture), ...plan.tiles.map(tile => tile.picture)].filter(Boolean)) ) {
+  const folder = values.pictures ?? path.dirname(file), pictures = {}, shown = plan.tiles.filter(tile => !tile.hidden);
+  for ( const name of new Set([plan.map, fileName(plan.picture), ...shown.map(tile => tile.picture)].filter(Boolean)) ) {
     const picture = path.join(folder, name), type = TYPES[path.extname(name).toLowerCase()];
     if ( type && existsSync(picture) ) pictures[name] = `data:image/${type};base64,${readFileSync(picture, "base64")}`;
     else warnings.push(`${name}: left out, because ${type ? `it isn't in ${folder}` : "it isn't a still picture"}.`);
@@ -116,6 +126,10 @@ function main() {
   const page = makePage(plan, pictures);
   writeFileSync(out, page);
   for ( const warning of warnings ) console.warn(warning);
+  if ( values.scene ) {
+    const changes = Object.entries(report).filter(([, names]) => names.length).map(([what, names]) => `${what}: ${names.join(", ")}`);
+    console.log([`On ${plan.scene}`, ...(changes.length ? changes : ["nothing changes"])].join("\n  "));
+  }
   console.log(`${out} (${(page.length / 1e6).toFixed(1)} MB)`);
   for ( const look of values.shot ) {
     const shot = `${out.replace(/\.html$/, "")}-${look.replaceAll(",", "-")}.png`;

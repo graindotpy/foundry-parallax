@@ -30,19 +30,23 @@ pictures.
    node tools/preview.mjs plan.json --shot heights --shot 9,12,5,heights
    ```
 
-   For a scene that already exists, start from `api.read(scene)`, which also lists its tiles and where they are.
+   For a scene that already exists, save what `api.read(scene)` returns as `scene.json` and use that in the place of
+   `plan.json`. It lists the scene's tiles and where they are. The pictures need the file names that it mentions.
 2. **Write the areas and tiles** into the plan. If the map was drawn in Dungeondraft, take outlines from its file instead
-   of tracing the picture. First list what is drawn at a spot, then ask for one of the list by its number:
+   of tracing the picture. First list what is drawn at a spot, then ask for one of the list by its number, or for
+   everything of its kind:
 
    ```
    node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12
-   node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12,3
+   node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12,3 --all
    ```
 3. **Preview it.** Take pictures with the raised part near the edge of the screen, where it leans most. The page that is
-   made along the way shows the whole effect and holds everything it needs, so it can be sent to someone to approve.
+   made along the way shows the whole effect and holds everything it needs, so it can be sent to someone to approve. With
+   `--scene`, the plan only has to hold what should change on that scene.
 
    ```
    node tools/preview.mjs plan.json --shot heights --shot 9,9,20 --shot 22,14,20
+   node tools/preview.mjs plan.json --scene scene.json --pictures pictures --shot 9,9,20
    ```
 4. **Use it on the scene.** This works for any scene in the world, on screen or not, and without a graphics card. Try it
    with `dryRun` first, and keep `before`: it is the way back.
@@ -63,16 +67,25 @@ pictures.
 - **Never the floor that tokens walk on.** Tokens, walls, doors, the grid and lights stay flat, so a raised floor slides
   about under them. Up to one square high (5 ft) nobody notices.
 - Something one square high leans a tenth of a square in the corner of the screen, at any zoom. So 30 ft (6 squares)
-  leans about half a square: fine for a pillar or a chain. Mountains can take 60 to 150 ft, pits -20 to -60 ft.
+  leans about half a square: fine for a pillar or a chain. Mountains can take 60 to 150 ft, pits -20 to -60 ft. A pit
+  only shows inside its own outline, so a chasm can go down to -120 ft or more.
 - Anything drawn with its foot on the ground (mountains, rocks, cliffs at the map's edge) is `rooted`. A flat top with
   sheer sides (pillars, walls, plinths, pits) is `level`. Something that hangs in the air is a `level` tile.
 - To make a peak, put a smaller, higher rooted area on top of the mountain, and keep it inside the mountain's outline.
 - An outline should follow the drawn edge. Around something `rooted`, just outside it is better than just inside: a strip
   of ground that rises with the rock is harder to see than a strip of rock left behind.
-- The sides of a `level` or `leaning` area get the colours that the picture has just behind the outline, a little darker. So
-  put the outline on the outer edge of the line drawn around the thing, to a hundredth of a square: for a pillar, take a
-  picture three squares wide. Leave feet, a toothed rim or a row of studs outside it: they stay on the ground as the foot,
-  and would be drawn out into streaks otherwise.
+- What stands in a pit or reaches out over it, such as a walkway, a balcony or the feet of a row of pillars, is a later
+  area of height 0.
+- A chain or a beam that runs from a wall up to something higher is a `leaning` tile: `base` is the height of its lower end
+  and `height` that of its upper end. If its foot is painted on the floor too, give that an area that leans along.
+- The sides of a `level` or `leaning` area get the colour of the strip of the picture just inside the outline, and the
+  sides of a pit that of the ground around it. The dark line drawn around the thing doesn't count. So put the outline on
+  the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
+  toothed rim or a row of studs outside it: they stay on the ground as the foot. If a side comes out in the wrong colour,
+  such as that of the windows in a rim, move the outline a tenth of a square.
+- Players can't see past a wall that blocks sight. When such a wall runs along the edge of a raised thing, its sides are
+  behind it and only a Gamemaster sees them. A drawing lies flat on top of the map, so one that covers a raised thing
+  covers its sides for everybody.
 
 ## The plan
 
@@ -103,6 +116,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `backdrop` | The height of the scene's background when the map is a tile over it, such as `-200` for a storm far below. |
 | `picture`, `white`, `black` | A picture in shades of grey, stretched over the map, that gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
 | `size` | Its size in squares. Not needed to change a scene, but a plan with the wrong size is refused, so it can't end up on the wrong map. |
+| `scene`, `square`, `units`, `map` | The scene's name, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
 
 | For an area | |
 | --- | --- |
@@ -142,11 +156,14 @@ a name, and doesn't have to be on screen.
 
 ## Preview tool
 
-`node tools/preview.mjs plan.json [--pictures folder] [--out page.html] [--shot view]...`
+`node tools/preview.mjs plan.json [--scene scene.json] [--pictures folder] [--out page.html] [--shot view]...`
 
 It checks a plan as `apply` does, and makes a page with the plan and the pictures in it that draws with the module's own
 maths and shader. Pictures are found by file name, next to the plan or in `--pictures`. They go into the page as they
 are, so use smaller copies if it has to be small.
+
+`--scene` is what `api.read` returned for the scene that the plan is for. The page then shows that scene with the plan
+used on it, and the tool lists what the plan would change there.
 
 `--shot` takes a picture with Chrome (`CHROME` can say where that is), 1500 by 1000 pixels. A view is
 `across,down,width` in squares, `heights` for the whole map with numbered squares, names and heights, or both, such as
@@ -154,11 +171,19 @@ are, so use smaller copies if it has to be small.
 
 ## Outline tool
 
-`node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--level name]`
+`node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]`
 
-It lists the patterns that cover a spot in a Dungeondraft map and the objects next to it, starting with what lies on top.
-With a number from that list, it prints that one as an area for a plan: a pattern with its outline, an object as a circle
-whose size has to come from the picture. Positions match a picture of the whole map.
+It lists the closed walls and patterns around a spot in a Dungeondraft map and the objects next to it, starting with what
+lies on top. With a number from that list, it prints that one as an area for a plan: a wall or a pattern with its outline,
+an object as a circle, or as a square if it is a square pillar. It knows the size of some common pillars. For anything
+else the size has to come from the picture. Positions match a picture of the whole map.
+
+| | |
+| --- | --- |
+| `--all` | Every object of that kind on the level in one area, each at its own size. |
+| `--size n` | The radius of an object in squares, read off the picture. With `--all` the others follow from how much larger or smaller they are drawn. |
+| `--grow n` | Move the outline this many squares outwards, or inwards with `--grow=-0.1`. A wall or a pattern is given by the middle of the line drawn along it, so this takes it to the line's outer edge. |
+| `--level name` | Another level than the first one. |
 
 ## How it works
 
@@ -173,8 +198,10 @@ whose size has to come from the picture. Positions match a picture of the whole 
   a sheer side hold the height on both sides of it and how far away it is, so it is drawn exactly at its outline however
   close the view is. A second sheet with the lowest and highest height around each square lets the shader skip flat
   ground. `rooted` and `leaning` tiles get a sheet of their own from the see-through parts of their picture.
-- A sheer side takes the colour that the picture has 0.02 squares behind its outline, which is the middle of most drawn
-  lines, and is 30% darker than that. Right at the outline a picture is half of what lies around the thing.
+- A sheer side takes its colour from nine spots in the picture, 0.02 to 0.14 squares behind its outline. Spots that are
+  much darker than the others are left out, because they are the line drawn around the thing. A side gets darker towards
+  its foot, and is a little lighter where it faces the top left of the map. A slope keeps the picture's own colours,
+  however steep it is.
 - Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
   smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,
