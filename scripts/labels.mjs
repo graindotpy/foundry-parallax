@@ -2,6 +2,7 @@
  * A view for checking a map's heights against its picture: everything is drawn flat, and each raised or lowered area
  * and each standing tile gets an outline with its name and height.
  */
+import { labelSpot } from "./heights.mjs";
 import { MOD, fileName, isOverhead, readTile } from "./plan.mjs";
 import { sceneSettings, setFlat } from "./pieces.mjs";
 
@@ -31,30 +32,32 @@ export function drawLabels() {
   const { areas, origin, backdrop } = sceneSettings();
   const inScene = ([x, y]) => new PIXI.Point(sceneX + ((x + origin[0]) * size), sceneY + ((y + origin[1]) * size));
   for ( const { name, height, parts } of areas ) {
-    for ( const [outline, ...holes] of parts ) label(name, height, outline.map(inScene), holes.map(hole => hole.map(inScene)));
+    for ( const part of parts ) {
+      outline(part.map(ring => ring.map(inScene)), height, 0.2);
+      text(name, height, inScene(labelSpot(part)));
+    }
   }
   for ( const { document: tile } of canvas.tiles.placeables ) {
     const settings = readTile(tile.flags[MOD], isOverhead(tile, canvas.scene));
     if ( !settings || (settings.shape === "auto") ) continue;
     const { x, y, width, height } = tile;
-    const corners = [[0, 0], [width, 0], [width, height], [0, height]].map(([dx, dy]) => new PIXI.Point(x + dx, y + dy));
-    label(fileName(tile.texture.src), settings.height, corners, [], 0);
+    outline([[[0, 0], [width, 0], [width, height], [0, height]].map(([dx, dy]) => new PIXI.Point(x + dx, y + dy))], settings.height, 0);
+    text(fileName(tile.texture.src), settings.height, new PIXI.Point(x + (width / 2), y));
   }
-  if ( backdrop ) text(game.i18n.localize("GSPX.Backdrop.Label"), backdrop, sceneX + (size * 2), sceneY + size);
+  if ( backdrop ) text(game.i18n.localize("GSPX.Backdrop.Label"), backdrop, new PIXI.Point(sceneX + (size * 2), sceneY + size));
 }
 
-/** Outline one part and write its name and height in the middle. */
-function label(name, height, outline, holes = [], fill = 0.2) {
+/** Draw a part's outline and the holes in it. */
+function outline([ring, ...holes], height, fill) {
   const color = height < 0 ? LOWERED : RAISED;
   const graphics = layer.addChild(new PIXI.Graphics());
-  graphics.lineStyle({ width: Math.max(2, canvas.dimensions.size / 24), color }).beginFill(color, fill).drawPolygon(outline);
+  graphics.lineStyle({ width: Math.max(2, canvas.dimensions.size / 24), color }).beginFill(color, fill).drawPolygon(ring);
   for ( const hole of holes ) graphics.beginHole().drawPolygon(hole).endHole();
   graphics.endFill();
-  const { x, y, width, height: tall } = new PIXI.Polygon(outline).getBounds();
-  text(name, height, x + (width / 2), y + (tall / 2));
 }
 
-function text(name, height, x, y) {
+/** Write a name and a height around a spot. */
+function text(name, height, { x, y }) {
   const { units } = canvas.scene.grid;
   const style = foundry.canvas.containers.PreciseText.getTextStyle({ fontSize: canvas.dimensions.size * 0.35, align: "center" });
   const words = layer.addChild(new foundry.canvas.containers.PreciseText(`${name}\n${height} ${units}`, style));

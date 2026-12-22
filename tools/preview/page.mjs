@@ -2,7 +2,7 @@
  * The script of the preview page. tools/preview.mjs puts it in the page along with the module's own scripts, the plan
  * and the pictures.
  */
-import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
+import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
 import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
@@ -206,8 +206,7 @@ function drawLabels() {
   if ( every < 1 ) lines(every);
   pen.stroke();
 
-  const outline = (name, height, rings, fill = 0.2) => {
-    const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]);
+  const outline = (name, height, rings, spot, fill) => {
     pen.beginPath();
     for ( const ring of rings ) { line(...ring); pen.closePath(); }
     pen.strokeStyle = (height < 0) ? "#3aa0ff" : "#ff9d2e";
@@ -215,15 +214,19 @@ function drawLabels() {
     pen.lineWidth = Math.max(2, square / 24);
     pen.fill("evenodd");
     pen.stroke();
-    words.push([`${name}, ${height} ${plan.units}`, onScreen((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2)]);
+    words.push([`${name}, ${height} ${plan.units}`, onScreen(...spot)]);
   };
   const [ox, oy] = settings.origin;
   for ( const { name, height, parts } of settings.areas ) {
-    for ( const rings of parts ) outline(name, height, rings.map(ring => ring.map(([x, y]) => [x + ox, y + oy])));
+    for ( const part of parts ) {
+      const rings = part.map(ring => ring.map(([x, y]) => [x + ox, y + oy]));
+      outline(name, height, rings, labelSpot(rings), 0.2);
+    }
   }
   for ( const tile of plan.tiles ) {
     const given = readTile(tile, tile.overhead), c = cornersOf(tile.at, tile.rotation);
-    if ( given && (given.shape !== "auto") ) outline(tile.picture, given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], 0);
+    if ( !given || (given.shape === "auto") ) continue;
+    outline(tile.picture, given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2], 0);
   }
 
   pen.font = `600 ${size}px system-ui, sans-serif`;

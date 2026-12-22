@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  cellsPerSquare, edgeDistance, greyHeights, inRing, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
+  cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
   rootedRise, splitParts, tileRise, toHalfFloats
 } from "../scripts/heights.mjs";
 
@@ -51,6 +51,15 @@ test("rings inside other rings are holes, and islands in holes are parts of thei
   assert.deepEqual(parts.map(part => part.length), [2, 2, 1]);
   assert.equal(inRing(ring(1), 0.5, -0.5), true);
   assert.equal(inRing(ring(1), 1.5, 0), false);
+});
+
+test("a label sits well inside its part, even in a bent one or around a hole", () => {
+  const bend = [[0, 0], [10, 0], [10, 2], [2, 2], [2, 10], [0, 10]];
+  const [x, y] = labelSpot([bend]);
+  assert.ok(inRing(bend, x, y) && (Math.min(x, y) >= 0.75), `${x}, ${y}`);
+  const [u, v] = labelSpot([square, [[3, 3], [8, 3], [8, 8], [3, 8]].map(([a, b]) => [a - 0.5, b - 0.5])]);
+  assert.ok(!((u > 2.5) && (u < 7.5) && (v > 2.5) && (v < 7.5)), `${u}, ${v}`);
+  assert.deepEqual(labelSpot([square]), [5, 5]);
 });
 
 test("a level area is all at one height with sheer sides, and has holes", () => {

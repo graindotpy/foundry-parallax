@@ -168,6 +168,28 @@ export function splitParts(rings) {
     .map(outer => [outer, ...rings.filter(ring => (depth.get(ring) === depth.get(outer) + 1) && holds(outer, ring))]);
 }
 
+/** A spot well inside a part, for its label: of a grid of spots, the one furthest from the part's outline and holes. */
+export function labelSpot(rings) {
+  const STEPS = 24;
+  const [xs, ys] = [0, 1].map(axis => rings[0].map(point => point[axis]));
+  const [left, top] = [Math.min(...xs), Math.min(...ys)], [across, down] = [Math.max(...xs) - left, Math.max(...ys) - top];
+  const edges = rings.flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
+  let best = [left + (across / 2), top + (down / 2)], most = 0;
+  for ( let i = 1; i < STEPS; i++ ) {
+    for ( let j = 1; j < STEPS; j++ ) {
+      const x = left + ((across * i) / STEPS), y = top + ((down * j) / STEPS);
+      if ( rings.filter(ring => inRing(ring, x, y)).length !== 1 ) continue;
+      const away = Math.min(...edges.map(([[x1, y1], [x2, y2]]) => {
+        const dx = x2 - x1, dy = y2 - y1;
+        const along = Math.min(1, Math.max(0, (((x - x1) * dx) + ((y - y1) * dy)) / ((dx * dx) + (dy * dy) || 1)));
+        return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
+      }));
+      if ( away > most + 1e-9 ) { most = away; best = [x, y]; }
+    }
+  }
+  return best;
+}
+
 /** How finely to divide a map of this many squares into cells: the number of cells along one side of a square. */
 export function cellsPerSquare(across, down) {
   return Math.min(FINEST, Math.max(1, Math.floor(Math.sqrt(MOST_CELLS / (across * down)))));
