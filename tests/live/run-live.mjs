@@ -106,7 +106,7 @@ const TILE_MARKS = {
 const marks = (spots, size) => Object.entries(spots).map(([colour, [x, y]]) => mark(colour, x, y, size));
 
 const PICTURES = {
-  areas: picture("areas", 20, 15, "grey", [["white", "box", 18, 6, 2, 3], ...marks(AREA_MARKS)]),
+  areas: picture("areas", 20, 15, "grey", [["black", "box", 18, 6, 2, 3], ["white", "box", 18.06, 6.06, 1.94, 2.88], ...marks(AREA_MARKS)]),
   floor: picture("floor", 20, 15, "grey"),
   grey: picture("grey", 20, 15, "clear", [["white", "box", 3, 2, 3, 3]], 40),
   storm: picture("storm", 20, 15, "grey", [mark("magenta", 15, 4, 0.6)]),
@@ -253,11 +253,11 @@ try {
     await look(WHOLE);
     const cut = await page.evaluate(() => ({ inside: gspxTest.pixel(19.9, 7.5), beyond: gspxTest.pixel(20.1, 7.5), away: gspxTest.pixel(21, 7.5) }));
     check("a raised part at the edge of the map is cut off there", (Math.min(...cut.inside) > 200) && (String(cut.beyond) === String(cut.away)), JSON.stringify(cut));
-    // From the block's top, across its side, to the ground in front of it, three pixels before and after each edge.
-    const side = await page.evaluate(() => [[18.04, 60], [17.96, 60], [18.04, 0], [17.96, 0]].map(([x, height]) => gspxTest.pixel(x, 7.5, height)[0]));
+    // From the block's top, across its side, to the ground in front of it, a few pixels before and after each edge.
+    const side = await page.evaluate(() => [[18.1, 60], [17.96, 60], [18.04, 0], [17.96, 0]].map(([x, height]) => gspxTest.pixel(x, 7.5, height)[0]));
     const [top, high, low, ground] = side;
-    check("a sheer side is sharp at its top and at its foot, and a little darker than the top",
-      (top > 250) && [high, low].every(value => Math.abs(value - 178) < 10) && (ground < 125), side.join(", "));
+    check("a sheer side is sharp at its top and at its foot, and has the colour of the block and not of the line around it, darker towards the foot",
+      (top > 250) && (Math.abs(high - 196) < 15) && (Math.abs(low - 152) < 15) && (ground < 125), side.join(", "));
     await setStrength(200);
     await measure("at 200% everything leans twice as far", WHOLE, spots, { strength: 2, slack: 3 });
     await setStrength(0);

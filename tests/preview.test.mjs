@@ -20,6 +20,17 @@ test("a plan is checked and filled in without Foundry", () => {
   assert.deepEqual([warnings, checkPlan(full).plan], [[], full], "what api.read gives works too");
 });
 
+test("a plan for a scene in a world only needs what it changes", () => {
+  const read = { ...checkPlan(plan).plan, id: "scene1" };
+  const changes = { areas: [{ name: "Pillar", height: 20, circle: [20, 8, 0.5] }], tiles: [{ tile: "rock.webp", height: 15 }] };
+  const { plan: full, report } = checkPlan(changes, read);
+  assert.deepEqual([full.scene, full.size, full.map, full.areas.map(area => area.name)], [plan.scene, [30, 20], "cave.webp", ["Pit", "Pillar"]]);
+  assert.deepEqual(full.tiles.map(tile => [tile.tile, tile.shape, tile.height]), [["chains.webp", "level", 30], ["abc123", "rooted", 15]]);
+  assert.deepEqual([report.added, report.changed, report.tiles], [["Pillar"], [], ["rock.webp"]]);
+  assert.throws(() => checkPlan({ ...changes, size: [31, 20] }, read), /31 x 20/);
+  assert.throws(() => checkPlan({ tiles: [{ tile: "ghost.webp", shape: "flat" }] }, read), /ghost\.webp/);
+});
+
 test("mistakes are put into words", () => {
   assert.throws(() => checkPlan({ areas: [] }), /size of the map in squares/);
   const wrong = { ...plan, areas: [{ name: "Pit", height: "deep", box: [3, 3, 5] }], tiles: [{ tile: "nowhere.webp", shape: "level", height: 5 }] };

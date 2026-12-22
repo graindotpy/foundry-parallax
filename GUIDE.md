@@ -9,7 +9,7 @@ Gives maps depth: mountains, pillars and hanging chains lean as you move the vie
 
 ## What it's for
 
-A battle map is a flat picture, so a cliff and a rug look equally tall. With this module the tall parts of a map lean away from the middle of your screen as you pan and zoom, and the deep parts sink away, the way they would if you were looking down on the real place. A mountain's foot stays where it is while its peak moves, so it looks like one solid thing that rises from the ground. Pillars and walls show their sides, a little darker than their tops, as you move past them.
+A battle map is a flat picture, so a cliff and a rug look equally tall. With this module the tall parts of a map lean away from the middle of your screen as you pan and zoom, and the deep parts sink away, the way they would if you were looking down on the real place. A mountain's foot stays where it is while its peak moves, so it looks like one solid thing that rises from the ground. Pillars, blocks and the walls of a pit show their sides as you move past them, in their own stone and darker towards the foot.
 
 Only the look of the map changes. Tokens, walls, doors, lights, the grid and measuring all work exactly as before.
 
@@ -26,6 +26,8 @@ A map does nothing until its heights have been filled in, so you can turn the mo
 There is nothing to click. Move around the map and the scenery leans; stop and it stays still. Everybody at the table sees it for their own view, and anyone who doesn't like the movement can turn it down or off for themselves.
 
 Overhead tiles still fade when a token walks under them.
+
+Players still can't see past walls that block sight. If you put such walls along the edges of a pillar, the pillar leans for everybody, but its sides are behind the walls and only you see them. A drawing always lies flat on top of the map, so take away any shape that you have drawn over a pillar or a pit, or it covers the sides.
 
 ### Giving a map its heights
 

@@ -173,6 +173,10 @@ export const FRAGMENT = `
    */
   vec4 sideColour(Seen seen, highp vec2 artDx, highp vec2 artDy) {
     highp mat2 cells = reliefSides.y * inPicture();
+    // Close up too, each spot is a patch of the picture and not one of its pixels, or the side would get stripes.
+    highp mat2 wide = 1.5 * mat2(reliefArt[1], reliefArt[2]) * cells;
+    if ( length(artDx) < length(wide[0]) ) artDx = wide[0];
+    if ( length(artDy) < length(wide[1]) ) artDy = wide[1];
     vec4 spots[9];
     float bright[9], mean = 0.0, count = 0.001;
     for ( int i = 0; i < 9; i++ ) {

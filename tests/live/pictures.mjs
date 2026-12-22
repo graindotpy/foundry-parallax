@@ -7,7 +7,7 @@ import { deflateSync } from "node:zlib";
 /** Colours that can be told apart whatever the light does to them. */
 export const COLOURS = {
   magenta: [255, 0, 255], cyan: [0, 255, 255], yellow: [255, 255, 0], green: [0, 255, 0], red: [255, 0, 0],
-  blue: [0, 0, 255], orange: [255, 128, 0], purple: [128, 0, 255], white: [255, 255, 255], grey: [120, 120, 120], clear: [0, 0, 0, 0]
+  blue: [0, 0, 255], orange: [255, 128, 0], purple: [128, 0, 255], white: [255, 255, 255], black: [0, 0, 0], grey: [120, 120, 120], clear: [0, 0, 0, 0]
 };
 
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => {

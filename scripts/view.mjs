@@ -17,7 +17,10 @@ export const LEAN = 0.1;
 /** Nothing leans further than this towards the middle of the screen, however deep it is. */
 export const DEEPEST = -0.9;
 
-/** A sheer side gets the colour that the picture has this far behind it, in squares: about half the width of a drawn line. */
+/**
+ * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. This is about
+ * half the width of a drawn line.
+ */
 const BEHIND = 0.02;
 
 /** Below this lean a sunken spot can be seen further away than nearbyHeights allows for. */
