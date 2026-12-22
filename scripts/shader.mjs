@@ -119,7 +119,7 @@ export const FRAGMENT = `
     // Follow the line of sight down from the top until it has gone into the picture. A lean of 1 is this many pixels here.
     highp float away = max(1.0, length(vPixel - reliefCentre.xy)), longest = max(2.0 / away, (high - low) / 64.0);
     highp float lean = high, clear = high, narrow = 0.7 * reliefSides.x, gap = narrow;
-    highp vec4 met = above(place, lean);
+    highp vec4 met = above(place, lean), before = met;
     for ( int i = 0; (i < 200) && (met.x * away < -0.05); i++ ) {
       edge = edge || ((gap < narrow) && (abs(met.w) > gap));
       // Go no further at a time than to the height of what is underneath, or of what is beyond the nearest sheer side. If
@@ -128,6 +128,7 @@ export const FRAGMENT = `
       gap = (beyond < 0.0) ? narrow : abs(met.w);
       next = min(next, (beyond < 0.0) ? -beyond : max(longest / 8.0, (gap * (1.0 + lean) * (1.0 + lean)) / (reliefSides.x * away)));
       clear = lean;
+      before = met;
       lean = max(low, lean - next - 0.00001);
       met = above(place, lean);
     }
@@ -135,13 +136,16 @@ export const FRAGMENT = `
     for ( int i = 0; (i < 5) && (met.x * away > 0.05); i++ ) {
       highp float middle = 0.5 * (clear + lean);
       highp vec4 there = above(place, middle);
-      if ( there.x < 0.0 ) clear = middle;
+      if ( there.x < 0.0 ) { clear = middle; before = there; }
       else { lean = middle; met = there; }
     }
 
-    // On a sheer side the top is well above the line of sight. An edge runs through the pixel if this is right at the top or
-    // the foot of a side, or if the line of sight came past one through a narrow gap.
-    highp float side = clamp((met.x * away) - 0.25, 0.0, 1.0), top = max(met.y, met.z), foot = min(met.y, met.z);
+    // It went into a sheer side, and not into a steep slope, if an outline was crossed there with its foot below the line of
+    // sight. The top is well above that then. An edge runs through the pixel if this is right at the top or the foot of a
+    // side, or if the line of sight came past one through a narrow gap.
+    highp float top = max(met.y, met.z), foot = min(met.y, met.z);
+    bool sheer = ((met.w < 0.0) != (before.w < 0.0)) && (foot < 0.0);
+    highp float side = sheer ? clamp((met.x * away) - 0.25, 0.0, 1.0) : 0.0;
     edge = edge || ((gap < narrow) && (abs(met.w) > gap));
     edge = edge || ((side < 1.0) ? (abs(met.w) < narrow) : (-foot * away < 0.7));
 
@@ -189,7 +193,7 @@ export const FRAGMENT = `
       count += counts;
     }
     mean = max(0.001, mean / count);
-    vec4 colour = 0.001 * spots[4];
+    vec4 colour = 0.001 * artAt(seen.at, artDx, artDy); // For a tip too thin for any of the spots.
     float total = 0.001;
     for ( int i = 0; i < 9; i++ ) {
       float share = clamp((2.0 * bright[i] / mean) - 1.0, 0.0, 1.0);

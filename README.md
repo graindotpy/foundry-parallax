@@ -200,7 +200,8 @@ else the size has to come from the picture. Positions match a picture of the who
   ground. `rooted` and `leaning` tiles get a sheet of their own from the see-through parts of their picture.
 - A sheer side takes its colour from nine spots in the picture, 0.02 to 0.14 squares behind its outline. Spots that are
   much darker than the others are left out, because they are the line drawn around the thing. A side gets darker towards
-  its foot, and is a little lighter where it faces the top left of the map.
+  its foot, and is a little lighter where it faces the top left of the map. A slope keeps the picture's own colours,
+  however steep it is.
 - Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
   smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,

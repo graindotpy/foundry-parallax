@@ -110,6 +110,9 @@ const PICTURES = {
   floor: picture("floor", 20, 15, "grey"),
   grey: picture("grey", 20, 15, "clear", [["white", "box", 3, 2, 3, 3]], 40),
   storm: picture("storm", 20, 15, "grey", [mark("magenta", 15, 4, 0.6)]),
+  // White where the slopes of the cliffs below are, and all round the thin wall.
+  cliffs: picture("cliffs", 20, 15, "grey", [["white", "box", 14.9, 5.4, 4.2, 4.2], ["purple", "box", 15.15, 5.65, 3.7, 3.7], ["white", "box", 12.9, 0.9, 0.3, 3.2]]),
+  cliff: picture("cliff", 4, 4, "white", [["purple", "box", 0.15, 0.15, 3.7, 3.7]]),
   island: picture("island", 12, 9, "white", [["clear", "box", 8, 0, 4, 4], mark("cyan", 2, 6)]),
   rug: picture("rug", 2, 2, "clear", [["white", "box", 0.2, 0.2, 1.6, 1.6], mark("magenta", 1, 1)]),
   chain: picture("chain", 3, 1, "clear", [["white", "box", 0, 0.3, 3, 0.4], mark("cyan", 1.5, 0.5)]),
@@ -266,6 +269,25 @@ try {
     check("at 0 Foundry's own shader draws the map", core === "PrimaryBaseSamplerShader", core);
     await setStrength(100);
     await measure("back at 100% it leans again", WHOLE, spots);
+  });
+
+  await group("steep slopes and thin walls", async () => {
+    await show(await makeScene("Cliffs", PICTURES.cliffs, {
+      tiles: [{ src: PICTURES.cliff, at: [1, 5.5, 4, 4] }],
+      plan: {
+        // The wall is thinner than a cell of the map's sheet of heights, of which there are 32 to a square.
+        areas: [{ name: "Cliff", shape: "rooted", height: 150, slope: 0.1, box: [15, 5.5, 4, 4] }, { name: "Wall", height: 60, box: [13 + (0.2 / 32), 1, 0.6 / 32, 3] }],
+        tiles: [{ tile: "cliff.png", shape: "rooted", height: 150, slope: 0.1 }]
+      }
+    }));
+    await look(WHOLE, { save: "1 cliffs" });
+    // All over each slope, and halfway up the wall.
+    const [tile, area, wall] = await page.evaluate(() => {
+      const slope = x => Array.from({ length: 500 }, (_, i) => gspxTest.pixel(x, 6.5 + (0.5 * (i % 5)), 10 + (1.3 * Math.floor(i / 5))));
+      return [slope(4.95), slope(15.05), [1.5, 2.5, 3.5].map(y => gspxTest.pixel(13, y, 30))].map(pixels => Math.min(...pixels.flat()));
+    });
+    check("a steep slope has the picture's own colours, on a tile and on the map", Math.min(tile, area) > 250, `darkest: ${tile}, ${area}`);
+    check("the side of a very thin wall isn't see-through", Math.abs(wall - 191) < 15, String(wall));
   });
 
   let tiles;
