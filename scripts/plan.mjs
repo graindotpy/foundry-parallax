@@ -255,12 +255,12 @@ function checkKeys(given, known, item, problem) {
 
 /**
  * Work out what to save so that a scene follows a plan. Areas are matched by name and tiles by id or picture, and only
- * the settings in the plan change. Nothing is saved here.
+ * the settings in the plan change, or everything with `replace`. Nothing is saved here.
  * @param {SceneData} scene
  * @param {{x: number, y: number, width: number, height: number}} map    Where the map is on the scene, in pixels
  * @param {object} plan
  * @param {object} [options]
- * @param {boolean} [options.replace=false]    Also remove the areas and the tile settings that the plan leaves out
+ * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
  * @returns {{flags: object, tiles: {_id: string, flags: object}[],
  *   report: {added: string[], changed: string[], removed: string[], tiles: string[], warnings: {key: string, data: object}[]}}}
  * @throws {PlanError}
@@ -310,7 +310,10 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
       continue;
     }
 
-    const area = { shape: "level", ...before.get(name), ...given };
+    // A new outline takes the place of the old one.
+    const old = Object.entries((!replace && before.get(name)) || {});
+    const kept = OUTLINES.some(key => given[key]) ? old.filter(([key]) => !OUTLINES.includes(key)) : old;
+    const area = { shape: "level", ...Object.fromEntries(kept), ...given };
     checkShape(given, area.shape, AREA_SHAPES, name, problem);
     if ( !AREA_SHAPES.includes(area.shape) ) continue;
     if ( !isNumber(area.height) && !("height" in given) ) problem("NoHeight", { item: name });
@@ -338,15 +341,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
 
   // The tiles.
   const tiles = Array.from(scene.tiles);
-  const updates = new Map();
-  const none = Object.fromEntries(NUMBERS.map(key => [key, null]));
-  const change = (tile, settings) => {
-    const old = describeTile(tile);
-    const next = { ...old, ...settings };
-    const now = AREA_SHAPES.includes(next.shape) ? tidy(next) : { shape: next.shape };
-    if ( JSON.stringify(old) !== JSON.stringify(now) ) updates.set(tile._id, { ...none, ...now });
-  };
-  const named = new Set();
+  const planned = new Map(tiles.map(tile => [tile, replace ? { shape: "auto" } : describeTile(tile)]));
   for ( const given of plan.tiles ?? [] ) {
     const wanted = given?.tile;
     const found = tiles.filter(tile => (tile._id === wanted) || [fileName(tile.texture.src), tile.texture.src].includes(wanted));
@@ -357,17 +352,21 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     checkKeys(given, [...TILE_KEYS, ...TILE_NOTES], wanted, problem);
     const settings = Object.fromEntries(TILE_KEYS.slice(1).filter(key => given[key] !== undefined).map(key => [key, given[key]]));
     for ( const tile of found ) {
-      named.add(tile._id);
-      const shape = settings.shape ?? describeTile(tile).shape;
-      checkShape(settings, shape, TILE_SHAPES, wanted, problem);
-      const height = settings.height ?? describeTile(tile).height;
-      if ( AREA_SHAPES.includes(shape) && !isNumber(height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
-      if ( !problems.length ) change(tile, settings);
+      const next = { ...planned.get(tile), ...settings };
+      planned.set(tile, next);
+      checkShape(settings, next.shape, TILE_SHAPES, wanted, problem);
+      if ( AREA_SHAPES.includes(next.shape) && !isNumber(next.height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
     }
   }
-  if ( replace ) for ( const tile of tiles ) if ( !named.has(tile._id) ) change(tile, { shape: "auto" });
   if ( problems.length ) throw new PlanError(problems);
-  report.tiles = tiles.filter(tile => updates.has(tile._id)).map(tile => fileName(tile.texture.src));
+  const none = Object.fromEntries(NUMBERS.map(key => [key, null]));
+  const updates = [];
+  for ( const [tile, next] of planned ) {
+    const now = AREA_SHAPES.includes(next.shape) ? tidy(next) : { shape: next.shape };
+    if ( JSON.stringify(describeTile(tile)) === JSON.stringify(now) ) continue;
+    updates.push({ _id: tile._id, flags: { [MOD]: { ...none, ...now } } });
+    report.tiles.push(fileName(tile.texture.src));
+  }
 
   // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   const shapes = areas.map(readArea);
@@ -378,9 +377,5 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     if ( Math.abs(under?.height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
   }
 
-  return {
-    flags,
-    tiles: Array.from(updates, ([_id, settings]) => ({ _id, flags: { [MOD]: settings } })),
-    report
-  };
+  return { flags, tiles: updates, report };
 }

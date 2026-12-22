@@ -84,6 +84,34 @@ test("areas can be removed, one at a time or by replacing the plan", () => {
   assert.equal(all.tiles[0].flags[MOD].shape, "auto");
 });
 
+test("a new outline takes the place of the old one, whatever kind it is", () => {
+  const scene = makeScene({ areas: [pit] });
+  const { flags } = changePlan(scene, map, { areas: [{ name: "Pit", circle: [10, 10, 2] }] });
+  assert.deepEqual(flags.areas, [{ name: "Pit", shape: "level", height: -40, circle: [10, 10, 2] }]);
+  const both = changePlan(scene, map, { areas: [{ name: "Pit", outline: pit.outline, circle: [10, 10, 2] }] });
+  assert.deepEqual(both.flags.areas, [{ name: "Pit", shape: "level", height: -40, outline: pit.outline, circle: [10, 10, 2] }]);
+});
+
+test("replacing with the plan from before puts everything back", () => {
+  const scene = makeScene({ areas: [{ name: "Hill", shape: "rooted", height: 20, box: [1, 1, 4, 4] }, pit] });
+  scene.tiles[0].flags[MOD] = { shape: "rooted", height: 20 };
+  const before = readPlan(scene, map);
+  const changed = save(scene, changePlan(scene, map, {
+    origin: [1, 1], backdrop: -50, picture: "heights.webp", white: 30,
+    areas: [{ name: "Hill", base: 10, slope: 1, circle: [8, 8, 2] }, { name: "Pit", remove: true }, { name: "New", height: 5, box: [9, 9, 1, 1] }],
+    tiles: [{ tile: "t1", base: 5, slope: 2 }, { tile: "t2", shape: "level", height: 10 }]
+  }));
+  assert.notDeepEqual(readPlan(changed, map), before);
+  assert.deepEqual(readPlan(save(changed, changePlan(changed, map, before, { replace: true })), map), before);
+});
+
+test("when two lines of a plan are about the same tile, the last one counts", () => {
+  const scene = makeScene();
+  scene.tiles[1].flags[MOD] = { shape: "flat" };
+  const { tiles } = changePlan(scene, map, { tiles: [{ tile: "rug.webp", shape: "level", height: 5 }, { tile: "t2", shape: "flat" }] });
+  assert.deepEqual(tiles.map(t => t._id), ["t3"]);
+});
+
 test("the order of a replaced plan is kept, because later areas lie on top", () => {
   const rock = { name: "Rock", shape: "rooted", height: 10, circle: [3, 3, 1] };
   const scene = makeScene({ areas: [rock, pit] });

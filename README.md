@@ -119,8 +119,9 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `at`, `overhead`, `rotation`, `picture` | Where and what it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |
 
 A plan only has to hold what should change: `{ "areas": [{ "name": "Peak", "height": 90 }] }` changes that one height.
-Everything it doesn't mention stays as it is, unless it is used with `replace`. A plan is checked as a whole before
-anything is saved. If something is wrong with it, the error lists every problem and nothing changes.
+Everything it doesn't mention stays as it is, unless it is used with `replace`. An area's new `outline`, `circle` or `box`
+takes the place of what it had. A plan is checked as a whole before anything is saved. If something is wrong with it, the
+error lists every problem and nothing changes.
 
 ## API
 
@@ -130,7 +131,7 @@ a name, and doesn't have to be on screen.
 | | |
 | --- | --- |
 | `read(scene)` | The scene's plan, along with the id, picture, place and elevation of each tile. |
-| `await apply(scene, plan, { replace, dryRun })` | Check a plan and use it. Returns `{ scene, saved, added, changed, removed, tiles, warnings, before }`. `replace: true` also removes the areas and tile settings that the plan leaves out. `dryRun: true` checks and reports without saving. |
+| `await apply(scene, plan, { replace, dryRun })` | Check a plan and use it. Returns `{ scene, saved, added, changed, removed, tiles, warnings, before }`. `replace: true` also removes the areas and settings that the plan leaves out. `dryRun: true` checks and reports without saving. |
 | `showHeights(on)` | Draw everything flat with names and heights over it, or stop doing that (`false`). |
 | `look(x, y, across)` | Put a spot in the middle of the screen, with this many squares from side to side. |
 | `await help()` | This page. |

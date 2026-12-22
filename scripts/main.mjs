@@ -64,7 +64,7 @@ function read(scene) {
  * @param {Scene|string} scene    A scene, or its id or name. It does not have to be on screen.
  * @param {object} plan
  * @param {object} [options]
- * @param {boolean} [options.replace=false]    Also remove the areas and tile settings that the plan leaves out
+ * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
  * @param {boolean} [options.dryRun=false]     Only check and report, without saving
  * @returns {Promise<{scene: string, saved: boolean, added: string[], changed: string[], removed: string[],
  *   tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to go back to
