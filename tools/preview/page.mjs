@@ -190,12 +190,22 @@ function drawLabels() {
   pen.lineWidth = 1;
   pen.beginPath();
   const line = (...ends) => ends.forEach((end, i) => pen[i ? "lineTo" : "moveTo"](...onScreen(...end)));
-  for ( let x = 0; x <= ACROSS; x++ ) line([x, 0], [x, DOWN]);
-  for ( let y = 0; y <= DOWN; y++ ) line([0, y], [ACROSS, y]);
+  const lines = apart => {
+    for ( let i = 0; i <= ACROSS / apart; i++ ) line([i * apart, 0], [i * apart, DOWN]);
+    for ( let i = 0; i <= DOWN / apart; i++ ) line([0, i * apart], [ACROSS, i * apart]);
+  };
+  lines(1);
   pen.stroke();
   if ( show !== "heights" ) return;
 
-  const words = [];
+  // Number the squares along the top and the left, to read positions from: parts of squares too when zoomed in.
+  const size = 15 * (labels.width / labels.clientWidth), every = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20].find(step => (step * square) > (3 * size)) ?? 50;
+  const words = [], round = value => Math.round(value * 10) / 10;
+  for ( let x = 0; x <= ACROSS; x = round(x + every) ) words.push([x, [onScreen(x, 0)[0], Math.max(size, onScreen(0, 0)[1] - size)]]);
+  for ( let y = 0; y <= DOWN; y = round(y + every) ) words.push([y, [Math.max(size, onScreen(0, 0)[0] - size), onScreen(0, y)[1]]]);
+  if ( every < 1 ) lines(every);
+  pen.stroke();
+
   const outline = (name, height, rings, fill = 0.2) => {
     const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]);
     pen.beginPath();
@@ -216,10 +226,6 @@ function drawLabels() {
     if ( given && (given.shape !== "auto") ) outline(tile.picture, given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], 0);
   }
 
-  // Number the squares along the top and the left, to read positions from.
-  const size = 15 * (labels.width / labels.clientWidth), every = [1, 2, 5, 10, 20].find(step => (step * square) > (3 * size)) ?? 50;
-  for ( let x = 0; x <= ACROSS; x += every ) words.push([x, [onScreen(x, 0)[0], Math.max(size, onScreen(0, 0)[1] - size)]]);
-  for ( let y = 0; y <= DOWN; y += every ) words.push([y, [Math.max(size, onScreen(0, 0)[0] - size), onScreen(0, y)[1]]]);
   pen.font = `600 ${size}px system-ui, sans-serif`;
   Object.assign(pen, { textAlign: "center", textBaseline: "middle", lineJoin: "round", lineWidth: size / 3, strokeStyle: "#10181b", fillStyle: "#ffffff" });
   for ( const [text, at] of words ) { pen.strokeText(text, ...at); pen.fillText(text, ...at); }

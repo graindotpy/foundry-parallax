@@ -22,12 +22,12 @@ These steps need no Foundry until step 4, and nothing to install: Node 22, a cop
 pictures.
 
 1. **Look at the map with numbered squares.** Put its picture in a folder with a `plan.json` that says how big it is, and
-   take a picture of it. Zoom in where outlines need care: the numbers in `--shot` are the spot in the middle and how
-   many squares to show from side to side.
+   take a picture of it. Zoom in to read outlines to a tenth of a square: the numbers in `--shot` are the spot in the
+   middle and how many squares to show from side to side.
 
    ```
    echo '{ "scene": "Crimson Hall", "size": [31, 23], "map": "floor.webp" }' > plan.json
-   node tools/preview.mjs plan.json --shot heights --shot 9,12,14,heights
+   node tools/preview.mjs plan.json --shot heights --shot 9,12,5,heights
    ```
 
    For a scene that already exists, start from `api.read(scene)`, which also lists its tiles and where they are.
@@ -140,7 +140,7 @@ are, so use smaller copies if it has to be small.
 
 `--shot` takes a picture with Chrome (`CHROME` can say where that is), 1500 by 1000 pixels. A view is
 `across,down,width` in squares, `heights` for the whole map with numbered squares, names and heights, or both, such as
-`9,12,14,heights`.
+`9,12,5,heights`. Close up, tenths of squares are numbered.
 
 ## How it works
 
@@ -165,7 +165,8 @@ are, so use smaller copies if it has to be small.
 - `npm test` runs the unit tests in `tests/` (Node 22, no install needed).
 - `node tests/live/run-live.mjs [instance]` runs the live test on Adam-PC's private Foundry instances (FoundryKeeper's
   `tools/live/fk-live.mjs`; instance `px2` by default). It measures on screenshots how far things lean, tries the
-  settings windows and the API, and saves pictures in `live-test/parallax-shots`.
+  settings windows and the API, and saves pictures in `live-test/parallax-shots`. Any map in
+  `live-test/parallax-art/<map>` (a `plan.json` and its pictures) is tried as well, with its speed.
 - `scripts/heights.mjs`, `plan.mjs` and `view.mjs` have no Foundry in them, and the preview tool runs on them too.
 
 ## Releases

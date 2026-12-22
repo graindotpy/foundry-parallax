@@ -1,0 +1,624 @@
+/**
+ * Live test of [Grainserver] Parallax on a private Foundry instance managed by FoundryKeeper's fk-live tool
+ * (Adam-PC: ~/Documents/FoundryKeeper/live-test). Needs no LegendKeeper access.
+ *
+ *   node tests/live/run-live.mjs [instance=px2]
+ *
+ * Creates the instance on first use (a copy of the test world, with the FoundryKeeper module removed so nothing talks
+ * to LegendKeeper), links this checkout in as the grainserver-parallax module, holds the instance's test lock, runs the
+ * checks in a headless Chrome on the graphics card as GM user claude2, then stops the server again.
+ *
+ * How far things lean is measured on screenshots: the test pictures have coloured markers, which are looked for on the
+ * screen (measure.mjs). If live-test/parallax-art/<map> holds a plan.json and its pictures, that map is tried as well.
+ *
+ * Env: FK_LIVE_HOME, FOUNDRY_USER (default claude2), HEADED=1, KEEP_UP=1 (leave the server running and the scenes there),
+ *      SHOTS (screenshot folder, default <FK_LIVE_HOME>/parallax-shots).
+ */
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { measuring } from "./measure.mjs";
+import { mark, paint } from "./pictures.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const MODULE_DIR = resolve(HERE, "../..");
+const HOME = resolve(process.env.FK_LIVE_HOME ?? join(homedir(), "Documents/FoundryKeeper/live-test"));
+const FK = join(HOME, "repo/tools/live/fk-live.mjs");
+const NAME = process.argv[2] ?? "px2";
+const INST = join(HOME, "instances", NAME);
+const SHOTS = resolve(process.env.SHOTS ?? join(HOME, "parallax-shots"));
+const ART = join(HOME, "parallax-art");
+const USER = process.env.FOUNDRY_USER ?? "claude2";
+const PLAYER = "GSPX Player";
+const MOD = "grainserver-parallax";
+const FILES = "gspx-test";
+const win = process.platform === "win32";
+
+const fk = (...args) => {
+  const r = spawnSync(process.execPath, [FK, ...args], { stdio: "inherit", env: process.env });
+  if ( r.status !== 0 ) throw new Error(`fk-live ${args.join(" ")} failed (${r.status})`);
+};
+function link(target, at) {
+  try { if ( lstatSync(at) ) rmSync(at, { recursive: false, force: true }); } catch {}
+  symlinkSync(resolve(target), at, win ? "junction" : "dir");
+}
+
+// 1. Instance: create once, swap FoundryKeeper out for this module.
+if ( !existsSync(join(INST, "instance.json")) ) fk("init", NAME);
+const fkLink = join(INST, "Data/modules/foundrykeeper");
+try { if ( lstatSync(fkLink) ) rmSync(fkLink, { recursive: false, force: true }); } catch {}
+link(MODULE_DIR, join(INST, "Data/modules", MOD));
+const meta = JSON.parse(readFileSync(join(INST, "instance.json"), "utf8"));
+const URL_ = `http://127.0.0.1:${meta.port}`;
+
+// 2. Lock (same format as fk-live, so `fk-live down` and the idle timer respect it).
+const lockFile = join(INST, "test.lock");
+const lockText = () => `parallax live test pid ${process.pid} ${new Date().toISOString()}\n`;
+try { writeFileSync(lockFile, lockText(), { flag: "wx" }); }
+catch ( e ) {
+  if ( e.code !== "EEXIST" ) throw e;
+  const pid = Number(/pid (\d+)/.exec(readFileSync(lockFile, "utf8"))?.[1]);
+  let alive = false; try { process.kill(pid, 0); alive = true; } catch {}
+  if ( alive ) { console.error(`instance ${NAME} is in use: ${readFileSync(lockFile, "utf8")}`); process.exit(1); }
+  writeFileSync(lockFile, lockText());
+}
+const DATA = join(INST, "Data", FILES);
+let cleaned = false;
+const cleanUp = () => {
+  if ( cleaned ) return; cleaned = true;
+  rmSync(lockFile, { force: true });
+  if ( process.env.KEEP_UP ) { console.log("KEEP_UP set: server left running (stop with fk-live down)"); return; }
+  rmSync(DATA, { recursive: true, force: true });
+  try { fk("stop", NAME); } catch ( e ) { console.error(e.message); }
+  try { fk("down"); } catch ( e ) { console.error(e.message); }
+};
+process.on("exit", cleanUp);
+process.on("SIGINT", () => process.exit(130));
+
+/* -------------------------------------------- */
+/*  The test maps                               */
+/* -------------------------------------------- */
+
+// Every map is 20 x 15 squares of 5 ft and 100 px. Positions in the plans and below are in squares.
+rmSync(DATA, { recursive: true, force: true });
+mkdirSync(DATA, { recursive: true });
+const picture = (name, ...painting) => { writeFileSync(join(DATA, `${name}.png`), paint(...painting)); return `${FILES}/${name}.png`; };
+
+const AREAS = {
+  areas: [
+    { name: "Slab", height: 30, box: [3, 2, 3, 3] },
+    { name: "Pit", height: -30, box: [14, 2, 3, 3] },
+    { name: "Hill", shape: "rooted", height: 60, slope: 1.5, circle: [4.5, 11, 2.5] },
+    { name: "Ramp", shape: "leaning", height: 20, direction: 90, box: [12, 9.5, 5, 3] },
+    { name: "Edge", height: 60, box: [18, 6, 2, 3] }
+  ]
+};
+/** Where the markers on that map are, and how high: across, down, height. */
+const AREA_MARKS = {
+  magenta: [4.5, 3.5, 30], cyan: [15.5, 3.5, -30], yellow: [4.5, 11, 60], green: [1.8, 11, 0], red: [16.6, 11, 18.4], blue: [12.4, 11, 1.6]
+};
+const TILE_MARKS = {
+  magenta: [4, 4, 30], cyan: [14.5, 3.5, 30], yellow: [3.5, 11, 30], green: [10, 1.5, 0],
+  red: [16.5, 11, (40 * 3.25) / 3.5], blue: [13.5, 11, (40 * 0.25) / 3.5]
+};
+const marks = (spots, size) => Object.entries(spots).map(([colour, [x, y]]) => mark(colour, x, y, size));
+
+const PICTURES = {
+  areas: picture("areas", 20, 15, "grey", [["white", "box", 18, 6, 2, 3], ...marks(AREA_MARKS)]),
+  floor: picture("floor", 20, 15, "grey"),
+  grey: picture("grey", 20, 15, "clear", [["white", "box", 3, 2, 3, 3]], 40),
+  storm: picture("storm", 20, 15, "grey", [mark("magenta", 15, 4, 0.6)]),
+  island: picture("island", 12, 9, "white", [["clear", "box", 8, 0, 4, 4], mark("cyan", 2, 6)]),
+  rug: picture("rug", 2, 2, "clear", [["white", "box", 0.2, 0.2, 1.6, 1.6], mark("magenta", 1, 1)]),
+  chain: picture("chain", 3, 1, "clear", [["white", "box", 0, 0.3, 3, 0.4], mark("cyan", 1.5, 0.5)]),
+  rock: picture("rock", 3, 3, "clear", [["white", "disc", 1.5, 1.5, 1.3], mark("yellow", 1.5, 1.5)]),
+  flag: picture("flag", 1, 1, "clear", [mark("green", 0.5, 0.5)]),
+  spire: picture("spire", 4, 1, "clear", [["white", "box", 0.25, 0.1, 3.5, 0.8], mark("red", 3.5, 0.5), mark("blue", 0.5, 0.5)]),
+  roof: picture("roof", 3, 3, "purple"),
+  slate: picture("slate", 4, 4, "white"),
+  token: picture("token", 1, 1, "orange")
+};
+
+/* -------------------------------------------- */
+/*  The checks                                  */
+/* -------------------------------------------- */
+
+const results = [];
+const check = (name, ok, detail = "") => {
+  results.push({ name, ok: !!ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  ${detail}` : ""}`);
+};
+
+let browser;
+try {
+  fk("start", NAME);
+  mkdirSync(SHOTS, { recursive: true });
+  const { chromium } = await import(pathToFileURL(join(HOME, "node_modules/playwright-core/index.mjs")).href);
+  browser = await chromium.launch({ channel: "chrome", headless: !process.env.HEADED, args: ["--enable-gpu", "--ignore-gpu-blocklist"] });
+  const errors = [];
+  let phase = "login";
+
+  /** Open Foundry in a window of its own as this user. */
+  const enter = async user => {
+    const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL_ });
+    const page = await context.newPage();
+    page.on("pageerror", e => errors.push(`[${phase}] ${e.stack ?? e}`));
+    page.on("console", m => { if ( (m.type() === "error") && /grainserver|parallax|gspx|shader|webgl/i.test(m.text()) ) errors.push(`[${phase}] ${m.text()}`); });
+    page.enter = async () => {
+      await page.goto(`${URL_}/join`);
+      await page.selectOption('select[name="userid"]', { label: user });
+      await page.click('button[name="join"]');
+      await page.waitForFunction(() => window.game?.ready === true, null, { timeout: 120000 });
+      await page.evaluate(measuring);
+      // For screenshots of the canvas alone.
+      await page.addStyleTag({ content: ".gspx-bare * { visibility: hidden !important } .gspx-bare #board { visibility: visible !important }" });
+    };
+    await page.enter();
+    return page;
+  };
+  const page = await enter(USER);
+  const needsReload = await page.evaluate(async MOD => {
+    const conf = foundry.utils.deepClone(game.settings.get("core", "moduleConfiguration"));
+    if ( conf[MOD] && !conf.foundrykeeper ) return false;
+    await game.settings.set("core", "moduleConfiguration", { ...conf, [MOD]: true, foundrykeeper: false });
+    return true;
+  }, MOD);
+  if ( needsReload ) { await page.waitForTimeout(1000); await page.enter(); }
+
+  const about = await page.evaluate(MOD => {
+    const { gl } = canvas.app.renderer, info = gl.getExtension("WEBGL_debug_renderer_info"), mod = game.modules.get(MOD);
+    return { graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER), foundry: game.version, active: mod?.active,
+      api: Object.keys(mod?.api ?? {}), title: mod?.title, modules: game.modules.filter(m => m.active).map(m => m.id) };
+  }, MOD);
+  console.log(`graphics: ${about.graphics}\nFoundry ${about.foundry}, modules: ${about.modules.join(", ")}`);
+  check("Chrome draws on the graphics card", !/SwiftShader|llvmpipe|Basic Render/i.test(about.graphics), about.graphics);
+  check("module active with API", about.active && (about.api.join() === "help,read,apply,look,showHeights"), about.api.join());
+  check("title has the [Grainserver] prefix", about.title === "[Grainserver] Parallax", about.title);
+
+  /** Do a group of checks. If one breaks, the others still run. */
+  const group = async (name, run) => {
+    phase = name;
+    try { await run(); }
+    catch ( e ) { check(`${name}: ran to the end`, false, e.message); await saveShot(`broken - ${name}`).catch(() => {}); }
+  };
+  const saveShot = (name, on = page) => on.screenshot({ path: join(SHOTS, `${name}.png`) });
+
+  /** Look at the canvas alone, and find the markers on it. */
+  const look = async (view, { on = page, save } = {}) => {
+    await on.evaluate(async ([MOD, view]) => {
+      document.body.classList.add("gspx-bare");
+      if ( view ) game.modules.get(MOD).api.look(...view);
+      await gspxTest.frames();
+    }, [MOD, view]);
+    const png = await on.screenshot();
+    if ( save ) writeFileSync(join(SHOTS, `${save}.png`), png);
+    return on.evaluate(async png => { document.body.classList.remove("gspx-bare"); return gspxTest.find(png); }, png.toString("base64"));
+  };
+  /** Check that markers are where they should be. A view is a spot and how many squares there are from side to side. */
+  const measure = async (name, view, spots, { strength = 1, slack = 2, ...more } = {}) => {
+    const found = await look(view, more);
+    const wanted = await (more.on ?? page).evaluate(([spots, strength]) => Object.fromEntries(Object.entries(spots)
+      .map(([colour, spot]) => [colour, { at: gspxTest.place(...spot, strength), flat: gspxTest.place(...spot.slice(0, 2)) }])), [spots, strength]);
+    const off = Object.entries(wanted).map(([colour, { at, flat }]) => {
+      const seen = found[colour];
+      const away = seen ? Math.hypot(seen.x - at[0], seen.y - at[1]) : Infinity;
+      return { away, text: `${colour} ${seen ? away.toFixed(1) : "not seen"} of ${Math.hypot(at[0] - flat[0], at[1] - flat[1]).toFixed(0)}` };
+    });
+    check(name, off.every(({ away }) => away <= slack), `pixels off, of the lean: ${off.map(({ text }) => text).join(", ")}`);
+  };
+
+  const makeScene = (name, background, { scene = {}, tiles = [], tokens = [], lights = [], plan } = {}) => page.evaluate(
+    async ([MOD, name, src, scene, tiles, tokens, lights, plan]) => {
+      const made = await Scene.create(foundry.utils.mergeObject({
+        name: `GSPX ${name}`, width: 2000, height: 1500, padding: 0.25, background: { src }, tokenVision: false, thumb: null,
+        grid: { size: 100, distance: 5, units: "ft", alpha: 0 }, environment: { globalLight: { enabled: true } }
+      }, scene));
+      const { sceneX, sceneY, size } = made.getDimensions();
+      const place = ({ at: [x, y, w, h], ...data }) => ({ x: sceneX + (x * size), y: sceneY + (y * size), width: w * size, height: h * size, ...data });
+      await made.createEmbeddedDocuments("Tile", tiles.map(({ src, ...tile }) => ({ texture: { src }, ...place(tile) })));
+      await made.createEmbeddedDocuments("Token", tokens.map(({ at: [x, y], src, ...token }) => ({ x: sceneX + (x * size), y: sceneY + (y * size), texture: { src }, ...token })));
+      await made.createEmbeddedDocuments("AmbientLight", lights.map(({ at: [x, y], ...light }) => ({ x: sceneX + (x * size), y: sceneY + (y * size), ...light })));
+      if ( plan ) await game.modules.get(MOD).api.apply(made, plan);
+      return made.id;
+    }, [MOD, name, background, scene, tiles, tokens, lights, plan]);
+  const show = async (id, on = page) => {
+    await on.evaluate(async id => { if ( canvas.scene?.id !== id ) await game.scenes.get(id).view(); }, id);
+    await on.waitForFunction(id => canvas.ready && (canvas.scene?.id === id), id, { timeout: 60000 });
+    await on.waitForTimeout(500);
+  };
+  const setStrength = value => page.evaluate(([MOD, value]) => game.settings.set(MOD, "strength", value), [MOD, value]);
+
+  phase = "getting ready";
+  const activeBefore = await page.evaluate(async ([MOD, PLAYER]) => {
+    if ( game.paused ) await game.togglePause(false, { broadcast: true });
+    for ( const scene of game.scenes.filter(s => s.name.startsWith("GSPX ")) ) await scene.delete();
+    for ( const user of game.users.filter(u => u.name === PLAYER) ) await user.delete();
+    await game.settings.set(MOD, "strength", 100);
+    return game.scenes.active?.id ?? null;
+  }, [MOD, PLAYER]);
+  const WHOLE = [10, 7.5, 22];
+
+  let areas;
+  await group("areas of the map", async () => {
+    areas = await makeScene("Areas", PICTURES.areas, { plan: AREAS, tokens: [{ name: "GSPX Token", at: [8, 1], src: PICTURES.token }] });
+    await show(areas);
+    const spots = { ...AREA_MARKS, orange: [8.5, 1.5, 0] };
+    await measure("each part of the map leans by its height, and the hill's foot and the token stay put", WHOLE, spots, { save: "1 areas" });
+    await measure("the same closer in and from another side", [8, 9, 15], { yellow: AREA_MARKS.yellow, green: AREA_MARKS.green, blue: AREA_MARKS.blue }, { save: "1 areas, closer" });
+    await look(WHOLE);
+    const cut = await page.evaluate(() => ({ inside: gspxTest.pixel(19.9, 7.5), beyond: gspxTest.pixel(20.1, 7.5), away: gspxTest.pixel(21, 7.5) }));
+    check("a raised part at the edge of the map is cut off there", (Math.min(...cut.inside) > 200) && (String(cut.beyond) === String(cut.away)), JSON.stringify(cut));
+    await setStrength(200);
+    await measure("at 200% everything leans twice as far", WHOLE, spots, { strength: 2, slack: 3 });
+    await setStrength(0);
+    await measure("at 0 the map is flat", WHOLE, spots, { strength: 0, slack: 1 });
+    const core = await page.evaluate(() => canvas.primary.background.shader.constructor.name);
+    check("at 0 Foundry's own shader draws the map", core === "PrimaryBaseSamplerShader", core);
+    await setStrength(100);
+    await measure("back at 100% it leans again", WHOLE, spots);
+  });
+
+  let tiles;
+  await group("tiles", async () => {
+    // A moving picture too, made here because Foundry's own ones have no markers.
+    const video = await page.evaluate(async FILES => {
+      const drawing = Object.assign(document.createElement("canvas"), { width: 100, height: 100 }), pen = drawing.getContext("2d");
+      const recorder = new MediaRecorder(drawing.captureStream(20), { mimeType: "video/webm" }), parts = [];
+      recorder.ondataavailable = event => parts.push(event.data);
+      const stopped = new Promise(done => { recorder.onstop = done; });
+      recorder.start();
+      for ( let i = 0; i < 20; i++ ) {
+        pen.fillStyle = "rgb(255 128 0)"; pen.fillRect(0, 0, 100, 100);
+        pen.fillStyle = "white"; pen.fillRect(0, 0, 100, i % 2 ? 6 : 3);
+        await new Promise(done => setTimeout(done, 50));
+      }
+      recorder.stop();
+      await stopped;
+      const { path } = await foundry.applications.apps.FilePicker.implementation.upload("data", FILES, new File(parts, "fire.webm", { type: "video/webm" }), {}, { notify: false });
+      return path;
+    }, FILES);
+    tiles = await makeScene("Tiles", PICTURES.floor, {
+      plan: {
+        areas: [{ name: "Slab", height: 30, box: [2, 2, 4, 4] }],
+        tiles: [
+          { tile: "chain.png", shape: "level", height: 30 }, { tile: "rock.png", shape: "rooted", height: 30, slope: 0.5 },
+          { tile: "spire.png", shape: "leaning", height: 40, direction: 90 }, { tile: "roof.png", shape: "level", height: 20 }
+        ]
+      },
+      tiles: [
+        { src: PICTURES.rug, at: [3, 3, 2, 2] }, { src: PICTURES.chain, at: [13, 3, 3, 1], elevation: 20 }, { src: PICTURES.rock, at: [2, 9.5, 3, 3] },
+        { src: PICTURES.spire, at: [13, 10.5, 4, 1], elevation: 20 }, { src: PICTURES.flag, at: [9.5, 1, 1, 1], elevation: 20 },
+        { src: PICTURES.roof, at: [8.5, 6, 3, 3], elevation: 20, occlusion: { mode: 1, alpha: 0 } }, { src: video, at: [4.8, 2.1, 1, 1], sort: 5 }
+      ],
+      tokens: [{ name: "GSPX Token", at: [9.5, 7], src: PICTURES.floor }]
+    });
+    await show(tiles);
+    await page.waitForTimeout(1500);
+    await measure("tiles lean by their shape and height; one on raised floor goes with it, and an overhead one without a height is flat", WHOLE, TILE_MARKS, { save: "2 tiles" });
+    await measure("a moving picture on raised floor leans too", [8, 6, 16], { orange: [5.3, 2.63, 30] }, { slack: 4 });
+
+    const tile = (file, run, ...args) => page.evaluate(([file, source, args]) => {
+      const tile = canvas.tiles.placeables.find(t => t.document.texture.src.endsWith(`/${file}`));
+      return new Function("tile", "args", `return (${source})(tile, ...args)`)(tile, args);
+    }, [file, run.toString(), args]);
+    await tile("spire.png", tile => tile.document.update({ rotation: 90, x: tile.document.x - 100, y: tile.document.y - 100 }, { animate: false }));
+    await measure("a turned tile leans towards its own raised end", WHOLE, { red: [14, 11.5, TILE_MARKS.red[2]], blue: [14, 8.5, TILE_MARKS.blue[2]] });
+    await tile("spire.png", tile => tile.document.update({ rotation: 0, x: tile.document.x + 100, y: tile.document.y + 100, "texture.scaleX": -1 }, { animate: false }));
+    await measure("so does a mirrored one", WHOLE, { red: [13.5, 11, TILE_MARKS.red[2]], blue: [16.5, 11, TILE_MARKS.blue[2]] });
+    await tile("spire.png", tile => tile.document.update({ "texture.scaleX": 1 }, { animate: false }));
+
+    await tile("chain.png", tile => { canvas.tiles.activate(); tile.control(); });
+    await page.waitForTimeout(300);
+    await measure("a selected tile is flat, in line with its frame", WHOLE, { cyan: [14.5, 3.5, 0], magenta: TILE_MARKS.magenta }, { save: "2 tiles, chain selected" });
+    await tile("chain.png", tile => { tile.release(); canvas.tokens.activate(); });
+    await measure("it leans again once it is let go", WHOLE, { cyan: TILE_MARKS.cyan });
+
+    const before = await look(WHOLE);
+    await page.evaluate(() => canvas.tokens.placeables[0].control());
+    await page.waitForTimeout(1500);
+    const under = await look(WHOLE, { save: "2 tiles, token under the roof" });
+    await page.evaluate(() => canvas.tokens.releaseAll());
+    await page.waitForTimeout(1500);
+    const after = await look(WHOLE);
+    const counts = [before, under, after].map(found => found.purple?.count ?? 0);
+    check("a roof still fades for the token under it, and comes back", (counts[0] > 20000) && (counts[1] < 500) && (counts[2] > 20000), `pixels of roof: ${counts.join(", ")}`);
+
+    await tile("rug.png", (tile, src) => tile.document.update({ "texture.src": src }), PICTURES.slate);
+    await page.waitForTimeout(500);
+    const deleted = await tile("rock.png", async tile => { await tile.document.delete(); await gspxTest.frames(); return canvas.tiles.placeables.length; });
+    check("changing a tile's picture and deleting a tile work", deleted === 6, `${deleted} tiles left`);
+  });
+
+  await group("a map that is a tile over a backdrop", async () => {
+    await show(await makeScene("Backdrop", PICTURES.storm, {
+      tiles: [{ src: PICTURES.island, at: [4, 3, 12, 9] }],
+      plan: { origin: [4, 3], backdrop: -200, areas: [{ name: "Tower", height: 30, box: [1, 5, 2, 2] }] }
+    }));
+    await measure("the map tile follows heights measured from its corner, and the backdrop lies far below it", WHOLE, { cyan: [6, 9, 30], magenta: [15, 4, -200] }, { save: "3 backdrop" });
+    const corners = await page.evaluate(() => [[0.2, 0.8], [19.8, 0.8], [19.8, 14.2], [0.2, 14.2]].map(([x, y]) => gspxTest.pixel(x, y)));
+    check("the backdrop still fills the whole map", corners.every(c => String(c) === String(corners[0])), JSON.stringify(corners));
+  });
+
+  await group("a height picture", async () => {
+    await show(await makeScene("Picture", PICTURES.areas, { plan: { picture: PICTURES.grey, white: 30, black: 0 } }));
+    await measure("white parts of the height picture are raised", WHOLE, { magenta: AREA_MARKS.magenta, cyan: [15.5, 3.5, 0] });
+  });
+
+  await group("light", async () => {
+    const dark = keepsLightOut => ({
+      scene: { environment: { darknessLevel: 1, globalLight: { enabled: false } } },
+      tiles: [{ src: PICTURES.slate, at: [13, 5.5, 4, 4], elevation: 20, restrictions: { light: keepsLightOut } }],
+      lights: [{ at: [15, 7.5], walls: false, config: { bright: 35, dim: 35, attenuation: 0 } }],
+      plan: { tiles: [{ tile: "slate.png", shape: "level", height: 80 }] }
+    });
+    const lit = {};
+    for ( const keepsLightOut of [true, false] ) {
+      await show(await makeScene(`Dark ${keepsLightOut}`, PICTURES.floor, dark(keepsLightOut)));
+      await page.waitForTimeout(1000);
+      await look(WHOLE, { save: `4 light, roof ${keepsLightOut ? "keeps it out" : "is lit"}` });
+      lit[keepsLightOut] = await page.evaluate(() => [[13.12, 7.5], [15, 7.5], [17.4, 7.5], [18.2, 7.5]].map(([x, y]) => Math.max(...gspxTest.pixel(x, y))));
+    }
+    const [floor, roof, lean, beyond] = lit.true;
+    check("a roof that keeps light out is dark where it is seen, not where it lies", (floor > 90) && (roof < 80) && (lean < 80) && (beyond > 90), JSON.stringify(lit));
+    check("a roof that doesn't is lit", (lit.false[1] > 150) && (lit.false[2] > 150), JSON.stringify(lit.false));
+  });
+
+  await group("tile settings", async () => {
+    await show(tiles);
+    const flag = await page.evaluate(() => canvas.tiles.placeables.find(t => t.document.elevation === 20 && t.document.texture.src.endsWith("/flag.png")).id);
+    const flags = () => page.evaluate(([MOD, id]) => canvas.scene.tiles.get(id)._source.flags[MOD] ?? null, [MOD, flag]);
+    const open = async () => {
+      await page.evaluate(async id => { canvas.tiles.activate(); const tile = canvas.tiles.get(id); tile.control(); await tile.document.sheet.render({ force: true }); }, flag);
+      await page.click('.tile-config nav [data-tab="parallax"]');
+      await page.waitForSelector('.tile-config section[data-tab="parallax"].active');
+    };
+    const GREEN = [10, 1.5];
+    await open();
+    const names = () => page.$$eval('.tile-config section[data-tab="parallax"] .form-group:not([hidden]) label', labels => labels.map(l => l.textContent.trim().split(" (")[0]));
+    const first = await names();
+    await page.selectOption('.tile-config select[name$=".shape"]', "leaning");
+    const leaning = await names();
+    await page.selectOption('.tile-config select[name$=".shape"]', "level");
+    await page.waitForTimeout(300);
+    const level = await names();
+    await saveShot("5 tile settings");
+    check("the tab shows only the fields that the shape uses", (first.join() === "Shape") && (leaning.join() === "Shape,Height,Stands at,Raised end") && (level.join() === "Shape,Height"), JSON.stringify({ first, leaning, level }));
+    const suggested = await page.inputValue('.tile-config input[name$=".height"]');
+    check("an overhead tile starts out at its elevation", suggested === "20", suggested);
+    await page.fill('.tile-config input[name$=".height"]', "60");
+    await page.press('.tile-config input[name$=".height"]', "Tab");
+    await page.waitForTimeout(300);
+    await measure("a change shows straight away, before it is saved", WHOLE, { green: [...GREEN, 60] });
+    await page.evaluate(id => canvas.scene.tiles.get(id).sheet.close(), flag);
+    await page.evaluate(() => { canvas.tiles.releaseAll(); });
+    await page.waitForTimeout(500);
+    await measure("closing the window without saving takes it back", WHOLE, { green: [...GREEN, 0] });
+    check("and nothing was saved", (await flags()) === null, JSON.stringify(await flags()));
+
+    await open();
+    await page.selectOption('.tile-config select[name$=".shape"]', "level");
+    await page.fill('.tile-config input[name$=".height"]', "45");
+    await page.click(".tile-config .form-footer button[type=submit]");
+    await page.waitForSelector(".tile-config", { state: "detached" });
+    await page.evaluate(() => { canvas.tiles.releaseAll(); canvas.tokens.activate(); });
+    await page.waitForTimeout(500);
+    await measure("saving keeps it", WHOLE, { green: [...GREEN, 45] });
+    check("with the settings that the shape uses", (await flags())?.shape === "level" && (await flags())?.height === 45, JSON.stringify(await flags()));
+  });
+
+  await group("scene settings", async () => {
+    await show(areas);
+    const saved = () => page.evaluate(MOD => canvas.scene._source.flags[MOD].areas.map(a => `${a.name} ${a.height}`).join(), MOD);
+    const open = async () => {
+      await page.evaluate(() => canvas.scene.sheet.render({ force: true }));
+      await page.click('.scene-config nav [data-tab="parallax"]');
+      await page.waitForSelector('.scene-config section[data-tab="parallax"].active');
+    };
+    const change = async (name, value) => {
+      const field = page.locator(".scene-config").getByLabel(new RegExp(`^${name}`));
+      await field.fill(String(value));
+      await field.press("Tab");
+      await page.waitForTimeout(300);
+    };
+    await open();
+    await saveShot("6 scene settings");
+    await change("Slab", 60);
+    await measure("a new height shows straight away", WHOLE, { magenta: [4.5, 3.5, 60], cyan: AREA_MARKS.cyan });
+    await page.evaluate(() => canvas.scene.sheet.close());
+    await page.waitForTimeout(500);
+    await measure("closing the window without saving takes it back", WHOLE, { magenta: AREA_MARKS.magenta });
+
+    await open();
+    await change("Pit", -60);
+    await page.click('.scene-config button[aria-label="Remove Slab"]');
+    await page.waitForTimeout(300);
+    await measure("removing an area shows straight away", WHOLE, { magenta: [4.5, 3.5, 0], cyan: [15.5, 3.5, -60] });
+    await page.click(".scene-config .form-footer button[type=submit]");
+    await page.waitForSelector(".scene-config", { state: "detached" });
+    await page.waitForTimeout(500);
+    check("saving keeps the changes", (await saved()) === "Pit -60,Hill 60,Ramp 20,Edge 60", await saved());
+    await measure("and the map stays that way", WHOLE, { magenta: [4.5, 3.5, 0], cyan: [15.5, 3.5, -60], yellow: AREA_MARKS.yellow });
+
+    await open();
+    await page.click('.scene-config button:text-is("Copy plan")');
+    await page.waitForTimeout(500);
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    check("Copy plan gives the plan as text, one line per area", /^ {4}\{"name":"Pit","shape":"level","height":-60,"box":\[14,2,3,3\]\},$/m.test(copied), copied.slice(0, 300));
+    const paste = async text => {
+      await page.click('.scene-config button:text-is("Paste plan")');
+      await page.fill('dialog textarea[name="plan"]', text);
+      await page.click('dialog button[data-action="ok"]');
+      await page.waitForTimeout(700);
+    };
+    await paste('{ "areas": [{ "name": "Pit", "heigth": 5 }] }');
+    const notice = await page.$$eval("#notifications li", list => list.map(li => li.textContent.trim()).join(" | "));
+    check("a plan with a mistake is refused in plain words", /There is no setting called heigth|there is no setting called heigth/.test(notice) && ((await saved()) === "Pit -60,Hill 60,Ramp 20,Edge 60"), notice);
+    await saveShot("6 scene settings, a mistake in a plan");
+    await page.evaluate(() => ui.notifications.clear());
+    await paste(JSON.stringify(AREAS));
+    check("Paste plan puts the areas back", (await saved()) === "Pit -30,Hill 60,Ramp 20,Edge 60,Slab 30", await saved());
+    const listed = await page.$$eval('.scene-config section[data-tab="parallax"] label', labels => labels.map(l => l.textContent.split(" ")[0]).join());
+    check("and the open window shows them", /Slab/.test(listed), listed);
+    await page.evaluate(() => canvas.scene.sheet.close());
+    await page.waitForTimeout(300);
+    await measure("the pasted plan is what is on the map", WHOLE, AREA_MARKS, { save: "6 after pasting" });
+  });
+
+  await group("heights view", async () => {
+    await show(areas);
+    await page.click('#scene-controls [data-control="tiles"]');
+    const button = '#scene-controls [data-tool="parallaxHeights"]';
+    await page.waitForSelector(button);
+    await page.click(button);
+    await page.waitForTimeout(500);
+    const words = await page.evaluate(() => { const list = []; const walk = o => { if ( typeof o.text === "string" ) list.push(o.text); o.children?.forEach(walk); }; walk(canvas.interface); return list; });
+    check("it names each area with its height", ["Slab\n30 ft", "Pit\n-30 ft", "Hill\n60 ft"].every(w => words.includes(w)), JSON.stringify(words.filter(w => w.includes("ft"))));
+    await page.evaluate(MOD => game.modules.get(MOD).api.look(10, 7.5, 22), MOD);
+    await page.waitForTimeout(300);
+    await saveShot("7 heights view");
+    await measure("everything is flat in it", WHOLE, { yellow: [4.5, 11, 0], red: [16.6, 11, 0] }, { slack: 4 });
+    check("its button is on", (await page.getAttribute(button, "aria-pressed")) === "true");
+    await page.click(button);
+    await measure("switching it off brings the lean back", WHOLE, AREA_MARKS);
+    await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(), MOD);
+    await page.waitForTimeout(300);
+    const on = await page.getAttribute(button, "aria-pressed");
+    await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
+    await page.waitForTimeout(300);
+    check("the API switches it too, and the button follows", (on === "true") && ((await page.getAttribute(button, "aria-pressed")) === "false"), `${on}, then ${await page.getAttribute(button, "aria-pressed")}`);
+    await page.evaluate(() => canvas.tokens.activate());
+  });
+
+  await group("API", async () => {
+    const other = await makeScene("Other", PICTURES.floor, { tiles: [{ src: PICTURES.chain, at: [1, 1, 3, 1], elevation: 20 }], tokens: [{ name: "GSPX Ghoul", at: [5, 5], src: PICTURES.token }] });
+    const got = await page.evaluate(async ([MOD, id]) => {
+      const { api } = game.modules.get(MOD), scene = game.scenes.get(id), flags = () => JSON.stringify([scene.flags[MOD] ?? null, scene.tiles.contents[0].flags[MOD] ?? null]);
+      const plan = { areas: [{ name: "Pit", height: -40, box: [4, 4, 3, 3] }], tiles: [{ tile: "chain.png", shape: "level", height: 25 }] };
+      const seen = {};
+      seen.empty = api.read(id);
+      seen.dry = await api.apply(id, plan, { dryRun: true });
+      seen.afterDry = flags();
+      seen.applied = await api.apply("GSPX Other", plan);
+      seen.after = api.read(scene);
+      const mistake = await api.apply(scene, { size: [9, 9], areas: [{ name: "A" }, { name: "Pit", height: "deep" }], tiles: [{ tile: "nope.png", height: 3 }] }).catch(e => e.message);
+      seen.mistake = mistake;
+      seen.afterMistake = JSON.stringify(api.read(scene)) === JSON.stringify(seen.after);
+      await api.apply(scene, { areas: [{ name: "Pit", height: -20 }] });
+      seen.changed = api.read(scene).areas;
+      await api.apply(scene, seen.applied.before, { replace: true });
+      seen.undone = JSON.stringify(api.read(scene)) === JSON.stringify(seen.empty);
+      seen.missing = await api.apply("GSPX Nowhere", plan).catch(e => e.message);
+      seen.help = await api.help();
+      seen.onScreen = canvas.scene.id === id;
+      return seen;
+    }, [MOD, other]);
+    check("a scene that isn't on screen can be read: its size, tiles and places", !got.onScreen && (String(got.empty.size) === "20,15") && (String(got.empty.tiles[0].at) === "1,1,3,1") && got.empty.tiles[0].overhead, JSON.stringify(got.empty));
+    check("a dry run reports and saves nothing", !got.dry.saved && (got.dry.added.join() === "Pit") && (got.afterDry === "[null,null]"), JSON.stringify([got.dry, got.afterDry]));
+    check("a plan is used, with a warning for the token that stands on lowered floor", got.applied.saved && (got.after.areas[0].height === -40) && (got.after.tiles[0].height === 25) && /GSPX Ghoul stands on Pit/.test(got.applied.warnings[0]), JSON.stringify(got.applied.warnings));
+    check("every mistake is named at once, and nothing is saved", ["9 x 9", "A: it needs a height", "A: it needs an outline", 'Pit: height can\'t be "deep"', "nope.png: there is no such tile"].every(w => got.mistake.includes(w)) && got.afterMistake, got.mistake);
+    check("a plan can change one thing", (got.changed.length === 1) && (got.changed[0].height === -20) && (String(got.changed[0].box) === "4,4,3,3"), JSON.stringify(got.changed));
+    check("the plan from before undoes it all", got.undone);
+    check("an unknown scene is named", /no scene called GSPX Nowhere/.test(got.missing), got.missing);
+    check("help returns the README", /^# \[Grainserver\] Parallax/.test(got.help) && got.help.includes("## The plan"), `${got.help.length} characters`);
+  });
+
+  await group("a player's screen", async () => {
+    await page.evaluate(async ([PLAYER, id]) => {
+      await User.create({ name: PLAYER, role: CONST.USER_ROLES.PLAYER });
+      await game.scenes.get(id).activate();
+    }, [PLAYER, areas]);
+    const player = await enter(PLAYER);
+    await show(areas, player);
+    await measure("a player sees the same lean", WHOLE, AREA_MARKS, { on: player });
+    const tools = await player.evaluate(() => ({ gm: game.user.isGM, button: !!ui.controls.controls.tiles?.tools.parallaxHeights?.visible }));
+    check("and has no heights button", !tools.gm && !tools.button, JSON.stringify(tools));
+    // Changes by the GM reach the player's screen.
+    await page.evaluate(([MOD, id]) => game.modules.get(MOD).api.apply(id, { areas: [{ name: "Slab", height: 60 }] }), [MOD, areas]);
+    await player.waitForTimeout(700);
+    await measure("a change by the GM reaches the player", WHOLE, { magenta: [4.5, 3.5, 60] }, { on: player });
+    await player.evaluate(() => game.logOut()).catch(() => {});
+    await player.context().close();
+  });
+
+  /** How long a frame takes to draw while the view moves, and how many are shown each second. */
+  const speed = (points, across) => page.evaluate(async ([MOD, points, across]) => {
+    const { api } = game.modules.get(MOD), { gl } = canvas.app.renderer, pixel = new Uint8Array(4), count = 120;
+    const at = i => { const t = (i / count) * points.length, [a, b] = [points[Math.floor(t) % points.length], points[(Math.floor(t) + 1) % points.length]]; return a.map((v, k) => v + ((b[k] - v) * (t % 1))); };
+    const time = async strength => {
+      await game.settings.set(MOD, "strength", strength);
+      for ( let i = 0; i < 20; i++ ) { api.look(...at(i), across); canvas.app.render(); }
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      const start = performance.now();
+      for ( let i = 0; i < count; i++ ) { api.look(...at(i), across); canvas.app.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); }
+      return Number(((performance.now() - start) / count).toFixed(2));
+    };
+    const [flat, leaning] = [await time(0), await time(100)];
+    let frames = 0;
+    const start = performance.now();
+    while ( performance.now() - start < 2000 ) { api.look(...at(frames++ % count), across); await new Promise(requestAnimationFrame); }
+    return { flat, leaning, fps: Math.round((frames * 1000) / (performance.now() - start)) };
+  }, [MOD, points, across]);
+
+  for ( const folder of existsSync(ART) ? readdirSync(ART) : [] ) {
+    const planFile = join(ART, folder, "plan.json");
+    if ( !existsSync(planFile) ) continue;
+    await group(`the map ${folder}`, async () => {
+      const plan = JSON.parse(readFileSync(planFile, "utf8")), [across, down] = plan.size;
+      mkdirSync(join(DATA, folder), { recursive: true });
+      for ( const file of readdirSync(join(ART, folder)).filter(f => /\.(webp|png|jpg|webm)$/i.test(f)) ) copyFileSync(join(ART, folder, file), join(DATA, folder, file));
+      const src = file => `${FILES}/${folder}/${file}`;
+      const width = await page.evaluate(async src => (await foundry.canvas.loadTexture(src)).width, src(plan.map)), size = Math.round(width / across);
+      const id = await makeScene(folder, src(plan.map), {
+        scene: { width: across * size, height: down * size, grid: { size, alpha: 0.2 } }, plan,
+        tiles: plan.tiles.map(t => ({ src: src(t.picture ?? t.tile), at: t.at, elevation: t.elevation ?? (t.overhead ? 20 : 0), rotation: t.rotation ?? 0 }))
+      });
+      await show(id);
+      await page.waitForTimeout(1500);
+      const points = [[0.25, 0.5], [0.5, 0.25], [0.75, 0.5], [0.5, 0.75]].map(([x, y]) => [x * across, y * down]);
+      for ( const [i, point] of points.entries() ) await look([...point, 20], { save: `8 ${folder}, view ${i + 1}` });
+      const inUse = await page.evaluate(MOD => canvas.scene.flags[MOD].areas.length, MOD);
+      check(`${folder}: its plan is in use`, inUse === plan.areas.length, `${inUse} areas, picture ${width} px wide`);
+      const small = await speed(points, 22);
+      await page.setViewportSize({ width: 2560, height: 1440 });
+      await page.waitForTimeout(700);
+      const large = await speed(points, 28);
+      await page.setViewportSize({ width: 1600, height: 1000 });
+      await page.waitForTimeout(700);
+      const words = ({ flat, leaning, fps }) => `${flat} ms a frame flat, ${leaning} ms with parallax, ${fps} frames a second`;
+      check(`${folder}: moves smoothly`, (small.fps >= 50) && (large.fps >= 50), `1600 x 1000: ${words(small)}; 2560 x 1440: ${words(large)}`);
+      await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(), MOD);
+      await look([across / 2, down / 2, 1.1 * Math.max(across, down * 1.6)], { save: `8 ${folder}, heights` });
+      await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
+    });
+  }
+
+  phase = "going back and forth";
+  await show(areas);
+  await show(tiles);
+  await show(areas);
+  check("no page errors", errors.length === 0, errors.join("\n"));
+
+  if ( !process.env.KEEP_UP ) {
+    await page.evaluate(async ([MOD, PLAYER, active]) => {
+      await game.settings.set(MOD, "strength", 100);
+      if ( game.scenes.get(active) ) await game.scenes.get(active).activate();
+      for ( const scene of game.scenes.filter(s => s.name.startsWith("GSPX ")) ) await scene.delete();
+      for ( const user of game.users.filter(u => u.name === PLAYER) ) await user.delete();
+    }, [MOD, PLAYER, activeBefore]);
+  }
+  await page.evaluate(() => game.logOut()).catch(() => {});
+}
+catch ( e ) {
+  console.error(e);
+  check("run completed", false, e.message);
+}
+finally {
+  await browser?.close();
+}
+
+const failed = results.filter(r => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed. Screenshots: ${SHOTS}`);
+process.exitCode = failed.length ? 1 : 0;
