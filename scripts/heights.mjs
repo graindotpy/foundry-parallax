@@ -177,14 +177,15 @@ export function distanceToLine(x, y, [x1, y1], [x2, y2]) {
 
 /** A spot well inside a part, for its label: of a grid of spots, the one furthest from the part's outline and holes. */
 export function labelSpot(rings) {
-  const STEPS = 24;
+  // From the middle outwards, so that of equally good spots the one nearest the middle is taken.
+  const steps = Array.from({ length: 23 }, (_, i) => 0.5 + (((i % 2) ? -(i + 1) : i) / 48));
   const [xs, ys] = [0, 1].map(axis => rings[0].map(point => point[axis]));
   const [left, top] = [Math.min(...xs), Math.min(...ys)], [across, down] = [Math.max(...xs) - left, Math.max(...ys) - top];
   const edges = rings.flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
   let best = [left + (across / 2), top + (down / 2)], most = 0;
-  for ( let i = 1; i < STEPS; i++ ) {
-    for ( let j = 1; j < STEPS; j++ ) {
-      const x = left + ((across * i) / STEPS), y = top + ((down * j) / STEPS);
+  for ( const u of steps ) {
+    for ( const v of steps ) {
+      const x = left + (across * u), y = top + (down * v);
       if ( rings.filter(ring => inRing(ring, x, y)).length !== 1 ) continue;
       const away = Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to)));
       if ( away > most + 1e-9 ) { most = away; best = [x, y]; }

@@ -59,7 +59,10 @@ test("a label sits well inside its part, even in a bent one or around a hole", (
   assert.ok(inRing(bend, x, y) && (Math.min(x, y) >= 0.75), `${x}, ${y}`);
   const [u, v] = labelSpot([square, [[3, 3], [8, 3], [8, 8], [3, 8]].map(([a, b]) => [a - 0.5, b - 0.5])]);
   assert.ok(!((u > 2.5) && (u < 7.5) && (v > 2.5) && (v < 7.5)), `${u}, ${v}`);
-  assert.deepEqual(labelSpot([square]), [5, 5]);
+  for ( const [x, y, width, height] of [[0, 0, 10, 10], [12, 9.5, 5, 3], [18, 6, 2, 3]] ) {
+    const [across, down] = labelSpot([[[x, y], [x + width, y], [x + width, y + height], [x, y + height]]]);
+    assert.ok(Math.hypot(across - x - (width / 2), down - y - (height / 2)) < 1e-9, `the middle of a box: ${across}, ${down}`);
+  }
 });
 
 test("a level area is all at one height with sheer sides, and has holes", () => {

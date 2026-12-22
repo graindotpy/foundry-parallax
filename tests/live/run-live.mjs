@@ -152,6 +152,7 @@ try {
       await page.selectOption('select[name="userid"]', { label: user });
       await page.click('button[name="join"]');
       await page.waitForFunction(() => window.game?.ready === true, null, { timeout: 120000 });
+      await page.mouse.click(800, 500); // Chrome plays no videos until the first click.
       await page.evaluate(measuring);
       // For screenshots of the canvas alone.
       await page.addStyleTag({ content: ".gspx-bare * { visibility: hidden !important } .gspx-bare #board { visibility: visible !important }" });
@@ -455,7 +456,7 @@ try {
     };
     await paste('{ "areas": [{ "name": "Pit", "heigth": 5 }] }');
     const notice = await page.$$eval("#notifications li", list => list.map(li => li.textContent.trim()).join(" | "));
-    check("a plan with a mistake is refused in plain words", /There is no setting called heigth|there is no setting called heigth/.test(notice) && ((await saved()) === "Pit -60,Hill 60,Ramp 20,Edge 60"), notice);
+    check("a plan with a mistake is refused in plain words", /there is no setting called heigth/.test(notice) && ((await saved()) === "Pit -60,Hill 60,Ramp 20,Edge 60"), notice);
     await saveShot("6 scene settings, a mistake in a plan");
     await page.evaluate(() => ui.notifications.clear());
     await paste(JSON.stringify(AREAS));
@@ -599,7 +600,8 @@ try {
   await show(areas);
   await show(tiles);
   await show(areas);
-  check("no page errors", errors.length === 0, errors.join("\n"));
+  const unexpected = errors.filter(e => !e.includes("no setting called heigth")); // Foundry writes that refusal to the console too.
+  check("no page errors", unexpected.length === 0, unexpected.join("\n"));
 
   if ( !process.env.KEEP_UP ) {
     await page.evaluate(async ([MOD, PLAYER, active]) => {
