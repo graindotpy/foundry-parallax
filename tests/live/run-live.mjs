@@ -152,7 +152,8 @@ try {
       await page.selectOption('select[name="userid"]', { label: user });
       await page.click('button[name="join"]');
       await page.waitForFunction(() => window.game?.ready === true, null, { timeout: 120000 });
-      await page.mouse.click(800, 500); // Chrome plays no videos until the first click.
+      // Chrome plays no videos until the first click. The mouse stays where nothing in the test scenes reacts to it.
+      await page.mouse.click(580, 570);
       await page.evaluate(measuring);
       // For screenshots of the canvas alone.
       await page.addStyleTag({ content: ".gspx-bare * { visibility: hidden !important } .gspx-bare #board { visibility: visible !important }" });
@@ -252,6 +253,9 @@ try {
     await look(WHOLE);
     const cut = await page.evaluate(() => ({ inside: gspxTest.pixel(19.9, 7.5), beyond: gspxTest.pixel(20.1, 7.5), away: gspxTest.pixel(21, 7.5) }));
     check("a raised part at the edge of the map is cut off there", (Math.min(...cut.inside) > 200) && (String(cut.beyond) === String(cut.away)), JSON.stringify(cut));
+    // From the block's top, across its side, to the ground in front of it, three pixels before and after each edge.
+    const side = await page.evaluate(() => [[18.04, 60], [17.96, 60], [18.04, 0], [17.96, 0]].map(([x, height]) => gspxTest.pixel(x, 7.5, height)[0]));
+    check("a sheer side is sharp at its top and at its foot", (side[0] > 250) && (side[1] < 230) && (side[2] > 135) && (side[3] < 125), side.join(", "));
     await setStrength(200);
     await measure("at 200% everything leans twice as far", WHOLE, spots, { strength: 2, slack: 3 });
     await setStrength(0);

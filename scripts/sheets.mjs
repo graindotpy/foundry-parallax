@@ -29,8 +29,8 @@ function addTab(app, root, ...contents) {
   const footer = root.querySelector(".form-footer");
   if ( !nav || !footer ) return null;
   const active = app.tabGroups.sheet === TAB ? " active" : "";
-  const link = make("a", { className: active.trim() }, make("i", { className: "fa-solid fa-mountain", inert: true }),
-    make("span", { textContent: say("Tab") }));
+  const icon = make("i", { className: "fa-solid fa-mountain", inert: true });
+  const link = make("a", { className: active.trim() }, icon, " ", make("span", { textContent: say("Tab") }));
   const section = make("section", { className: `tab scrollable${active}` }, ...contents);
   Object.assign(link.dataset, { action: "tab", group: "sheet", tab: TAB });
   Object.assign(section.dataset, { group: "sheet", tab: TAB });

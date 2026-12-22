@@ -63,7 +63,7 @@ function makeTexture(filter, fill) {
   return texture;
 }
 
-/** Keep numbers on the graphics card: one for each cell, or a pair. */
+/** Keep numbers on the graphics card: one or more for each cell. */
 const numbersTexture = (numbers, cols, rows, inside, format, filter) => makeTexture(filter, () => {
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -117,7 +117,7 @@ function makeLayers() {
   const ground = grey && ((cols, rows) => greyHeights(readPixels(grey, cols, rows), settings.black, settings.white));
   const field = mapHeights({ across: ACROSS, down: DOWN, areas: settings.areas, origin: settings.origin, ground });
   const near = nearbyHeights(field, (2 * LEAN) / plan.square);
-  const heights = numbersTexture(field.heights, field.cols, field.rows, gl.R16F, gl.RED, gl.LINEAR);
+  const heights = numbersTexture(field.sheet, field.cols, field.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR);
   const nearby = numbersTexture(near.range, near.cols, near.rows, gl.RG16F, gl.RG, gl.NEAREST);
 
   const layer = (picture, at, rotation, given) => {
@@ -151,7 +151,7 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefSkip: "1i", reliefGrounded: "1i", reliefEndless: "1i", size: "2fv"
+  reliefClip: "4fv", reliefPixel: "1f", reliefSkip: "1i", reliefEndless: "1i", size: "2fv"
 };
 
 /** Where a place on the map is on the screen. */
@@ -217,10 +217,11 @@ function drawLabels() {
     words.push([`${name}, ${height} ${plan.units}`, onScreen(...spot)]);
   };
   const [ox, oy] = settings.origin;
-  for ( const { name, height, parts } of settings.areas ) {
+  for ( const [i, { name, height, parts }] of settings.areas.entries() ) {
+    const above = settings.areas.slice(i + 1).flatMap(area => area.parts);
     for ( const part of parts ) {
-      const rings = part.map(ring => ring.map(([x, y]) => [x + ox, y + oy]));
-      outline(name, height, rings, labelSpot(rings), 0.2);
+      const rings = part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), [x, y] = labelSpot(part, above);
+      outline(name, height, rings, [x + ox, y + oy], 0.2);
     }
   }
   for ( const tile of plan.tiles ) {

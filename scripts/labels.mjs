@@ -31,10 +31,11 @@ export function drawLabels() {
   const { sceneX, sceneY, size } = canvas.dimensions;
   const { areas, origin, backdrop } = sceneSettings();
   const inScene = ([x, y]) => new PIXI.Point(sceneX + ((x + origin[0]) * size), sceneY + ((y + origin[1]) * size));
-  for ( const { name, height, parts } of areas ) {
+  for ( const [i, { name, height, parts }] of areas.entries() ) {
+    const above = areas.slice(i + 1).flatMap(area => area.parts);
     for ( const part of parts ) {
       outline(part.map(ring => ring.map(inScene)), height, 0.2);
-      text(name, height, inScene(labelSpot(part)));
+      text(name, height, inScene(labelSpot(part, above)));
     }
   }
   for ( const { document: tile } of canvas.tiles.placeables ) {
@@ -58,8 +59,8 @@ function outline([ring, ...holes], height, fill) {
 
 /** Write a name and a height around a spot. */
 function text(name, height, { x, y }) {
-  const { units } = canvas.scene.grid;
-  const style = foundry.canvas.containers.PreciseText.getTextStyle({ fontSize: canvas.dimensions.size * 0.35, align: "center" });
+  const { units } = canvas.scene.grid, fontSize = canvas.dimensions.size * 0.35;
+  const style = foundry.canvas.containers.PreciseText.getTextStyle({ fontSize, align: "center", strokeThickness: fontSize / 4 });
   const words = layer.addChild(new foundry.canvas.containers.PreciseText(`${name}\n${height} ${units}`, style));
   words.anchor.set(0.5);
   words.position.set(x, y);

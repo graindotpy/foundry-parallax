@@ -98,18 +98,18 @@ export function coveredArea([cx, cy], low, high) {
  * @property {number} low           The lowest height in it
  * @property {number} high          The highest
  * @property {number} foot          Nothing lower than this shows outside the picture's outline
- * @property {boolean} grounded     Is there ground all around the sheet?
+ * @property {number} cells         How many cells of a sheet with sheer sides lie along the picture's top; 0 for other sheets
  * @property {boolean} endless      Does the picture go on past its edges? Then it is only drawn within them.
  */
 
 /**
  * Describe a picture that follows the heights of the map.
- * @param {{low: number, high: number}} field    From mapHeights
- * @param {number[]} sheet                       From placeOnSheet
+ * @param {{low: number, high: number, cols: number, rows: number}} field    From mapHeights
+ * @param {number[]} sheet                                                   From placeOnSheet
  * @returns {Piece}
  */
-export const followingPiece = ({ low, high }, sheet) => ({
-  follows: true, sheet, base: 0, height: 1, low, high, foot: low, grounded: true, endless: false
+export const followingPiece = ({ low, high, cols, rows }, sheet) => ({
+  follows: true, sheet, base: 0, height: 1, low, high, foot: low, cells: Math.hypot(sheet[2] * cols, sheet[3] * rows), endless: false
 });
 
 /**
@@ -121,11 +121,9 @@ export const followingPiece = ({ low, high }, sheet) => ({
  * @returns {Piece}
  */
 export function standingPiece({ shape, height, base = 0 }) {
-  const piece = { follows: false, sheet: [0, 0, 1, 0, 0, 1], base, height };
-  if ( ["level", "backdrop"].includes(shape) ) {
-    return { ...piece, low: height, high: height, foot: height, grounded: false, endless: shape === "backdrop" };
-  }
-  return { ...piece, low: Math.min(base, height), high: Math.max(base, height), foot: base, grounded: true, endless: false };
+  const piece = { follows: false, sheet: [0, 0, 1, 0, 0, 1], base, height, cells: 0, endless: shape === "backdrop" };
+  if ( ["level", "backdrop"].includes(shape) ) return { ...piece, low: height, high: height, foot: height };
+  return { ...piece, low: Math.min(base, height), high: Math.max(base, height), foot: base };
 }
 
 /**
@@ -147,8 +145,8 @@ export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]
     reliefRange: [low, high],
     reliefCentre: [view.x, view.y, ...centre],
     reliefClip: clip,
+    reliefPixel: piece.cells / Math.max(1, Math.hypot(corners[2] - corners[0], corners[3] - corners[1])),
     reliefSkip: piece.follows && (low >= SKIP_DOWN_TO),
-    reliefGrounded: piece.grounded,
     reliefEndless: piece.endless
   };
 }

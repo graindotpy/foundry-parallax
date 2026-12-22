@@ -67,8 +67,11 @@ pictures.
 - Anything drawn with its foot on the ground (mountains, rocks, cliffs at the map's edge) is `rooted`. A flat top with
   sheer sides (pillars, walls, plinths, pits) is `level`. Something that hangs in the air is a `level` tile.
 - To make a peak, put a smaller, higher rooted area on top of the mountain, and keep it inside the mountain's outline.
-- An outline should follow the drawn edge. Just outside it is better than just inside: a strip of ground that rises with
-  the rock is harder to see than a strip of rock left behind.
+- An outline should follow the drawn edge. Around something `rooted`, just outside it is better than just inside: a strip
+  of ground that rises with the rock is harder to see than a strip of rock left behind.
+- The sides of a `level` or `leaning` area get the colours that the picture has right at the outline. So put the outline on
+  the line drawn around the thing, or where the picture is plain. Leave a toothed rim or a row of studs outside it: that
+  stays on the ground as the foot, and would be drawn out into streaks otherwise.
 
 ## The plan
 
@@ -165,9 +168,12 @@ whose size has to come from the picture. Positions match a picture of the whole 
   `c + (p - c) * (1 + lean)`. For each pixel the shader looks along the line of sight, from the highest part of the
   picture down, and shows the first part it meets. That is why a mountain's foot stays put while its peak hides what is
   behind it (`scripts/view.mjs`).
-- Outlines become one sheet of heights per map, with up to 32 cells along a square (`scripts/heights.mjs`). A second
-  sheet with the lowest and highest height around each square lets the shader skip flat ground. `rooted` and `leaning`
-  tiles get a sheet of their own from the see-through parts of their picture.
+- Outlines become one sheet of heights per map, with up to 32 cells along a square (`scripts/heights.mjs`). Cells next to
+  a sheer side hold the height on both sides of it and how far away it is, so it is drawn exactly at its outline however
+  close the view is. A second sheet with the lowest and highest height around each square lets the shader skip flat
+  ground. `rooted` and `leaning` tiles get a sheet of their own from the see-through parts of their picture.
+- Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
+  smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,
   `base`, `slope` and `direction` in the same flag on tiles (`scripts/plan.mjs`). Taking the module out leaves maps as
   they were.

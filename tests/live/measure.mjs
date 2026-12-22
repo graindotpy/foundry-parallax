@@ -42,9 +42,9 @@ export function measuring() {
       return found;
     },
 
-    /** The colour of the last screenshot at a spot on the map, seen as if it were flat ground. */
-    pixel(x, y) {
-      const [px, py] = this.place(x, y).map(Math.floor), i = 4 * ((py * shot.width) + px);
+    /** The colour of the last screenshot where a spot on the map would be seen if it had this height. */
+    pixel(x, y, height = 0) {
+      const [px, py] = this.place(x, y, height).map(Math.floor), i = 4 * ((py * shot.width) + px);
       return [...shot.data.slice(i, i + 3)];
     }
   };

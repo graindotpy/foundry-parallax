@@ -10,8 +10,19 @@ const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expe
 const square = [[2, 2], [8, 2], [8, 8], [2, 8]];
 const heightsOf = (areas, across = 10, down = 10, more = {}) => {
   const field = mapHeights({ across, down, areas: areas.map(area => readArea({ name: "A", ...area })), ...more });
-  return { ...field, at: (x, y) => field.heights[(Math.floor(y * field.cells) * field.cols) + Math.floor(x * field.cells)] };
+  return { ...field, at: (x, y) => heightAt(field, x, y) };
 };
+
+/** The height of a spot the way the graphics card reads it from the sheet: between the four cells around it. */
+function heightAt({ sheet, cols, rows, cells }, x, y) {
+  const [u, v] = [(x * cells) - 0.5, (y * cells) - 0.5], [col, row] = [Math.floor(u), Math.floor(v)];
+  const [inside, outside, depth] = [0, 1, 2].map(value => {
+    const of = (c, r) => sheet[(4 * ((Math.min(rows - 1, Math.max(0, r)) * cols) + Math.min(cols - 1, Math.max(0, c)))) + value];
+    const between = (a, b, part) => a + ((b - a) * part);
+    return between(between(of(col, row), of(col + 1, row), u - col), between(of(col, row + 1), of(col + 1, row + 1), u - col), v - row);
+  });
+  return depth < 0 ? outside : inside;
+}
 
 test("distances to the edge match a slow search", () => {
   const cols = 23, rows = 17, size = { cellWidth: 0.5, cellHeight: 0.75 };
@@ -65,18 +76,40 @@ test("a label sits well inside its part, even in a bent one or around a hole", (
   }
 });
 
+test("a label keeps clear of what lies on top of its part, if there is room", () => {
+  const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  const [x, y] = labelSpot([square], [[box(4, 4, 4, 4)], [box(20, 20, 2, 2)]]);
+  assert.ok((Math.min(x, y) >= 3) && (Math.min(x, y) <= 3.25), `in the part that shows: ${x}, ${y}`);
+  assert.deepEqual(labelSpot([square], [[box(1, 1, 9, 9)]]), [5, 5], "covered whole");
+  assert.deepEqual(labelSpot([square], [[box(1, 1, 9, 9), box(4, 4, 2, 2)]]), [5, 5], "seen through a hole");
+});
+
 test("a level area is all at one height with sheer sides, and has holes", () => {
   const { at, low, high } = heightsOf([{ height: -40, outline: [square, [[4, 4], [6, 4], [6, 6], [4, 6]]] }]);
   assert.deepEqual([at(3, 3), at(5, 5), at(1.5, 5), at(8.2, 5), low, high], [-40, 0, 0, 0, -40, 0]);
   near(at(2.1, 5), -40, 0.01, "just inside");
 });
 
-test("heights cross an outline evenly, so sheer sides look smooth", () => {
-  const { heights, cols, cells } = heightsOf([{ height: 10, outline: [[1, 1], [9, 2], [9, 9], [1, 9]] }]);
-  for ( let x = 2; x < 8; x += 0.37 ) {
-    const edge = (1 + ((x - 1) / 8)) * cells, col = Math.floor(x * cells), row = Math.round(edge - 0.5);
-    const middle = ((1 + (((col + 0.5) / cells) - 1) / 8) * cells) - (row + 0.5);
-    near(heights[(row * cols) + col], 10 * Math.min(1, Math.max(0, 0.5 - ((middle * Math.cos(Math.atan(1 / 8))) / 2))), 0.05, `at ${x}`);
+test("a sheer side is exactly at the outline, between cells too", () => {
+  // The top side slopes a little, the right side a lot. Go along them in small steps, a tenth of a cell to either side.
+  const { at, cells } = heightsOf([{ height: 10, outline: [[1, 1], [6, 2], [9, 9], [1, 9]] }]), off = 0.1 / cells;
+  for ( const [[x1, y1], [x2, y2]] of [[[1, 1], [6, 2]], [[6, 2], [9, 9]]] ) {
+    const length = Math.hypot(x2 - x1, y2 - y1), [ax, ay] = [(x2 - x1) / length, (y2 - y1) / length];
+    for ( let along = 0.2; along < length - 0.2; along += 0.007 ) {
+      const x = x1 + (along * ax), y = y1 + (along * ay);
+      assert.equal(at(x - (off * ay), y + (off * ax)), 10, `just inside at ${x}, ${y}`);
+      assert.equal(at(x + (off * ay), y - (off * ax)), 0, `just outside at ${x}, ${y}`);
+    }
+  }
+});
+
+test("areas that share a side meet there exactly", () => {
+  const { at } = heightsOf([{ height: 20, outline: [[1, 1], [5, 1], [7, 9], [1, 9]] }, { height: 40, outline: [[5, 1], [9, 1], [9, 9], [7, 9]] }]);
+  for ( let y = 1.3; y < 8.7; y += 0.011 ) {
+    const x = 5 + ((y - 1) / 4);
+    assert.equal(at(x + 0.004, y), 40, `just right of the side at ${y}`);
+    near(at(x - 0.02, y), 20, 0.01, `just left of the side at ${y}`);
+    for ( let u = -0.2; u < 0.2; u += 0.013 ) assert.ok((at(x + u, y) >= 9) && (at(x + u, y) <= 40), `no gap between them at ${x + u}, ${y}`);
   }
 });
 
@@ -87,7 +120,16 @@ test("areas lie on top of the ones before them, measured from the floor", () => 
   near(at(3.1, 5), 10, 1.5, "its foot is on the dais");
   assert.equal(at(2.5, 2.5), 10);
   const cliff = heightsOf([{ shape: "rooted", height: 30, base: 20, circle: [5, 5, 2] }]);
-  near(cliff.at(3.1, 5), 20, 1.5, "a foot at 20");
+  near(cliff.at(3.02, 5), 20, 1, "a foot at 20");
+  assert.equal(cliff.at(2.98, 5), 0);
+});
+
+test("a rock that lies across a sheer side leaves it in its place", () => {
+  const { at } = heightsOf([{ height: 10, outline: [[2, 2], [7, 2], [9, 8], [2, 8]] }, { shape: "rooted", height: 30, circle: [8, 5, 2] }]);
+  for ( let y = 3.4; y < 6.6; y += 0.013 ) {
+    const x = 7 + ((y - 2) / 3), rise = (2 - Math.hypot(x - 8, y - 5)) / 2;
+    near(at(x - 0.004, y) - at(x + 0.004, y), 10 * (1 - rise), 0.5, `the side at ${y}`);
+  }
 });
 
 test("steps go up evenly, and an area at the map's edge carries on past it", () => {

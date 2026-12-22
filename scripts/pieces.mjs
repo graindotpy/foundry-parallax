@@ -155,7 +155,7 @@ function isHeld(mesh) {
 /*  The heights of the map                      */
 /* -------------------------------------------- */
 
-/** Keep numbers on the graphics card: one for each cell, or a pair. */
+/** Keep numbers on the graphics card: one or more for each cell. */
 function numbersTexture(numbers, cols, rows, format, scaleMode) {
   return new PIXI.Texture(PIXI.BaseTexture.fromBuffer(toHalfFloats(numbers), cols, rows, {
     format, scaleMode, type: PIXI.TYPES.HALF_FLOAT, alphaMode: PIXI.ALPHA_MODES.NPM, mipmap: PIXI.MIPMAP_MODES.OFF,
@@ -182,7 +182,7 @@ function makeField() {
   const near = nearbyHeights(map, (LEAN * strength) / distance);
   field = {
     ...map, source, near,
-    heights: numbersTexture(map.heights, map.cols, map.rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR),
+    heights: numbersTexture(map.sheet, map.cols, map.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR),
     nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
   };
 }

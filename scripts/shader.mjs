@@ -26,16 +26,16 @@ export const VERTEX = `
 
 export const FRAGMENT = `
   ${SHARED}
-  uniform sampler2D reliefHeights;     // the height of every spot
-  uniform sampler2D reliefNear;        // the lowest and highest height around it
+  uniform highp sampler2D reliefHeights;   // the height of every spot, or what mapHeights in heights.mjs describes
+  uniform highp sampler2D reliefNear;      // the lowest and highest height around it
   uniform highp vec2 reliefSheet[3];   // where the picture is in those two, as for reliefArt
   uniform highp vec2 reliefScale;      // how much a height of 0 leans, and how much more a height of 1 does
   uniform highp vec2 reliefRange;      // the least and the most that anything in the picture leans
   uniform highp vec4 reliefCentre;     // the middle of the screen: on the screen, then inside the picture
   uniform highp vec4 reliefClip;       // the part of the screen it may be drawn on
+  uniform highp float reliefPixel;     // how wide a pixel is in cells of the sheet, or 0 if that has no sheer sides
   uniform bool reliefSkip;             // can reliefNear be used to skip the flat parts?
-  uniform bool reliefGrounded;         // is there ground all around the sheet of heights?
-  uniform bool reliefEndless;          // does it go on past its edges?
+  uniform bool reliefEndless;          // does the picture go on past its edges?
   in highp vec2 vPixel;
   in highp vec2 vPicture;
 
@@ -48,55 +48,83 @@ export const FRAGMENT = `
     return reliefSheet[0] + (at.x * reliefSheet[1]) + (at.y * reliefSheet[2]);
   }
 
-  /** The part of the picture that would be seen at this pixel if it had this lean. */
-  highp vec2 partAt(highp float lean) {
-    return reliefCentre.zw + ((vPicture - reliefCentre.zw) / (1.0 + lean));
+  /** The spot of the picture that would be seen at this place if it had this lean. */
+  highp vec2 spotAt(highp vec2 place, highp float lean) {
+    return reliefCentre.zw + ((place - reliefCentre.zw) / (1.0 + lean));
   }
 
-  /** How far above (or below) the line of sight that part really is. */
-  highp float above(highp float lean) {
-    highp vec2 at = onSheet(partAt(lean));
-    highp float height = 0.0;
-    if ( within(at) || reliefEndless ) height = textureLod(reliefHeights, at, 0.0).r;
-    else if ( !reliefGrounded ) return -1.0;
-    return clamp(reliefScale.x + (height * reliefScale.y), reliefRange.x, reliefRange.y) - lean + 0.00001;
+  /**
+   * How far above the line of sight that spot really is, how far above it the nearest sheer side reaches, and how many
+   * cells away that side is (below 0 is outside it).
+   */
+  highp vec3 above(highp vec2 place, highp float lean) {
+    highp vec2 at = onSheet(spotAt(place, lean));
+    highp vec3 cell = within(at) ? textureLod(reliefHeights, at, 0.0).rgb : vec3(0.0);
+    cell.rg = clamp(reliefScale.x + (cell.rg * reliefScale.y), reliefRange.x, reliefRange.y) - lean + 0.00001;
+    return vec3(cell.b < 0.0 ? cell.g : cell.r, cell.rb);
+  }
+
+  /** The spot of the picture that is seen at this place, and whether the edge of something runs through the pixel there. */
+  highp vec2 look(highp vec2 place, out bool edge) {
+    highp float low = reliefRange.x, high = reliefRange.y;
+    if ( reliefSkip ) {
+      highp vec2 near = reliefScale.x + (textureLod(reliefNear, onSheet(place), 0.0).rg * reliefScale.y);
+      low = max(low, near.x);
+      high = min(high, near.y);
+    }
+    edge = false;
+    if ( high <= low ) return spotAt(place, high);
+
+    // Go down from the top in steps of about two pixels until the line of sight has gone into the picture...
+    highp float away = length(vPixel - reliefCentre.xy), pixels = away * (high - low);
+    int steps = int(clamp(ceil(pixels * 0.5), 1.0, 64.0));
+    highp float beside = ((pixels / float(steps)) + 0.7) * reliefPixel;
+    highp float lean = high, clear = high;
+    highp vec3 met = above(place, lean);
+    bool passing = false;
+    for ( int i = 1; (i <= steps) && (met.x < 0.0); i++ ) {
+      edge = edge || passing;
+      passing = (met.y > 0.0) && (met.z > -beside);
+      clear = lean;
+      lean = mix(high, low, float(i) / float(steps));
+      met = above(place, lean);
+    }
+    // ...then close in on where it went in.
+    for ( int i = 0; (i < 5) && (clear > lean); i++ ) {
+      highp float middle = 0.5 * (clear + lean);
+      highp vec3 there = above(place, middle);
+      if ( there.x < 0.0 ) clear = middle;
+      else { lean = middle; met = there; }
+    }
+
+    // Did it only just pass something, or land on its very edge? On the side of something there is nothing to smooth.
+    if ( met.x * away < 1.0 ) edge = edge || passing || (abs(met.z) < 0.7 * reliefPixel);
+    return spotAt(place, lean);
+  }
+
+  /** The colour of a spot of the picture. */
+  vec4 colourOf(highp vec2 at, highp vec2 artDx, highp vec2 artDy) {
+    if ( reliefEndless ) at = 1.0 - abs(1.0 - mod(at, 2.0));
+    else if ( !within(at) ) return vec4(0.0);
+    return textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy);
   }
 
   /** The colour of the picture seen at this pixel. */
   vec4 relief() {
-    highp vec2 artDx = dFdx(vUvs), artDy = dFdy(vUvs);
+    highp vec2 artDx = dFdx(vUvs), artDy = dFdy(vUvs), dx = dFdx(vPicture), dy = dFdy(vPicture);
     if ( any(lessThan(vPixel, reliefClip.xy)) || any(greaterThan(vPixel, reliefClip.zw)) ) return vec4(0.0);
-    highp float low = reliefRange.x, high = reliefRange.y;
-    if ( reliefSkip ) {
-      highp vec2 near = reliefScale.x + (textureLod(reliefNear, onSheet(vPicture), 0.0).rg * reliefScale.y);
-      low = max(low, near.x);
-      high = min(high, near.y);
-    }
-
-    // Go down from the top in steps of about two pixels until the line of sight has gone into the picture...
-    highp float lean = high;
-    if ( (high > low) && (above(high) < 0.0) ) {
-      highp float clear = high;
-      int steps = int(clamp(ceil(length(vPixel - reliefCentre.xy) * (high - low) * 0.5), 1.0, 64.0));
-      for ( int i = 1; i <= steps; i++ ) {
-        lean = mix(high, low, float(i) / float(steps));
-        if ( above(lean) >= 0.0 ) {
-          // ...then close in on where it went in.
-          for ( int j = 0; j < 5; j++ ) {
-            highp float middle = 0.5 * (clear + lean);
-            if ( above(middle) >= 0.0 ) lean = middle;
-            else clear = middle;
-          }
-          break;
-        }
-        clear = lean;
+    bool edge;
+    vec4 colour = colourOf(look(vPicture, edge), artDx, artDy);
+    if ( edge ) {
+      // Smooth the edge: mix what is seen from four places in the pixel.
+      colour = vec4(0.0);
+      highp vec2 off = vec2(0.125, 0.375);
+      for ( int i = 0; i < 4; i++ ) {
+        colour += 0.25 * colourOf(look(vPicture + (off.x * dx) + (off.y * dy), edge), artDx, artDy);
+        off = vec2(-off.y, off.x);
       }
     }
-
-    highp vec2 at = partAt(lean);
-    if ( reliefEndless ) at = 1.0 - abs(1.0 - mod(at, 2.0));
-    else if ( !within(at) ) return vec4(0.0);
-    return textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy);
+    return colour;
   }
 `;
 
@@ -111,8 +139,8 @@ const UNIFORMS = {
   reliefRange: [0, 0],
   reliefCentre: [0, 0, 0, 0],
   reliefClip: [0, 0, 0, 0],
+  reliefPixel: 0,
   reliefSkip: false,
-  reliefGrounded: false,
   reliefEndless: false
 };
 

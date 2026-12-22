@@ -41,8 +41,9 @@ test("heights from the sheet are measured from the piece's foot", () => {
   const corners = [1000, 500, 1200, 500, 1200, 700, 1000, 700], lean = leanPerUnit(view);
   const { reliefScale, reliefRange } = shaderValues(standing("leaning", 30, 10), corners, view);
   assert.deepEqual([reliefScale, reliefRange], [[10 * lean, 20 * lean], [10 * lean, 30 * lean]]);
-  const map = shaderValues(followingPiece({ low: -40, high: 60 }, [0, 0, 1, 0, 0, 1]), corners, view);
+  const map = shaderValues(followingPiece({ low: -40, high: 60, cols: 640, rows: 480 }, [0, 0, 0.5, 0, 0, 0.5]), corners, view);
   assert.deepEqual([map.reliefScale, map.reliefRange], [[0, lean], [-40 * lean, 60 * lean]]);
+  assert.equal(map.reliefPixel, 1.6, "320 cells lie along the 200 pixels of its top side");
 });
 
 test("a backdrop is only drawn within the map, however far away it is", () => {
@@ -51,7 +52,7 @@ test("a backdrop is only drawn within the map, however far away it is", () => {
 
 test("nothing sinks past the middle of the screen, and very deep maps don't skip their flat parts", () => {
   const corners = [0, 0, 10, 0, 10, 10, 0, 10], sheet = [0, 0, 1, 0, 0, 1];
-  const [shallow, deep] = [-100, -1e6].map(low => shaderValues(followingPiece({ low, high: 0 }, sheet), corners, view));
+  const [shallow, deep] = [-100, -1e6].map(low => shaderValues(followingPiece({ low, high: 0, cols: 32, rows: 32 }, sheet), corners, view));
   assert.equal(deep.reliefRange[0], -0.9);
   assert.deepEqual([shallow.reliefSkip, deep.reliefSkip], [true, false]);
 });
