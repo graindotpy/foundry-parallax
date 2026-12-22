@@ -6,8 +6,14 @@
  * meets. The foot of a mountain stays where it is, the peak leans, and the peak hides what is behind it.
  */
 
-/** How much darker a sheer side is than the picture. */
-const SHADE = 0.3;
+/** How much darker than the picture a sheer side is at its top and at its foot. */
+const SHADE = Object.freeze({ top: 0.2, foot: 0.5 });
+
+/** How much of that depends on which way the side faces: light comes from the top left. */
+const TURN = 0.4;
+
+/** A number as GLSL wants it, with a point. */
+const glsl = value => value.toFixed(3);
 
 const SHARED = `
   uniform highp vec2 reliefArt[3];     // where the picture is in its texture: its top left corner, then its two sides
@@ -72,20 +78,35 @@ export const FRAGMENT = `
     return vec4(cell.b < 0.0 ? cell.g : cell.r, cell);
   }
 
-  /** A spot this many cells further in from the nearest sheer side. */
-  highp vec2 deeper(highp vec2 at, highp float cells) {
-    highp vec2 size = vec2(textureSize(reliefHeights, 0));
-    highp vec2 cell = 1.0 / vec2(length(reliefSheet[1] * size), length(reliefSheet[2] * size));
-    highp vec2 x = vec2(0.5 * cell.x, 0.0), y = vec2(0.0, 0.5 * cell.y);
-    highp vec2 way = vec2(cellAt(at + x).b - cellAt(at - x).b, cellAt(at + y).b - cellAt(at - y).b);
-    return at + (cells * cell * (way / max(0.1, length(way))));
+  /** The way into the nearest sheer side from a spot, across and down the map. Its length is 1. */
+  highp vec2 inwards(highp vec2 at) {
+    highp vec2 cell = 1.0 / vec2(textureSize(reliefHeights, 0)), x = vec2(0.5 * cell.x, 0.0), y = vec2(0.0, 0.5 * cell.y);
+    at = onSheet(at);
+    highp vec2 way = vec2(
+      textureLod(reliefHeights, at + x, 0.0).b - textureLod(reliefHeights, at - x, 0.0).b,
+      textureLod(reliefHeights, at + y, 0.0).b - textureLod(reliefHeights, at - y, 0.0).b
+    );
+    return way / max(0.1, length(way));
   }
 
-  /**
-   * The spot of the picture that is seen at this place, and how much of a sheer side that is (0 to 1). Edge says whether
-   * the edge of something runs through the pixel there.
-   */
-  highp vec3 look(highp vec2 place, out bool edge) {
+  /** Changes cells of the sheet, across and down the map, into a distance in the picture. */
+  highp mat2 inPicture() {
+    highp vec2 cell = 1.0 / vec2(textureSize(reliefHeights, 0));
+    return inverse(mat2(reliefSheet[1], reliefSheet[2])) * mat2(cell.x, 0.0, 0.0, cell.y);
+  }
+
+  /** What is seen at a pixel. */
+  struct Seen {
+    highp vec2 at;        // the spot of the picture
+    highp float side;     // how much of a sheer side it is, 0 to 1
+    highp vec2 outline;   // for a side: the nearest spot of the outline that it belongs to,
+    highp vec2 into;      // the way into the side from there, as from inwards(),
+    highp float solid;    // 1 if that is into the outline, for something raised, or -1 if it is out of it, for a pit,
+    highp float light;    // and how much light it gets
+  };
+
+  /** Look at this place. Edge says whether the edge of something runs through the pixel there. */
+  Seen look(highp vec2 place, out bool edge) {
     highp float low = reliefRange.x, high = reliefRange.y;
     if ( reliefSkip ) {
       highp vec2 near = reliefScale.x + (textureLod(reliefNear, onSheet(place), 0.0).rg * reliefScale.y);
@@ -93,7 +114,7 @@ export const FRAGMENT = `
       high = min(high, near.y);
     }
     edge = false;
-    if ( high <= low ) return vec3(spotAt(place, high), 0.0);
+    if ( high <= low ) return Seen(spotAt(place, high), 0.0, vec2(0.0), vec2(0.0), 0.0, 1.0);
 
     // Follow the line of sight down from the top until it has gone into the picture. A lean of 1 is this many pixels here.
     highp float away = max(1.0, length(vPixel - reliefCentre.xy)), longest = max(2.0 / away, (high - low) / 64.0);
@@ -120,25 +141,64 @@ export const FRAGMENT = `
 
     // On a sheer side the top is well above the line of sight. An edge runs through the pixel if this is right at the top or
     // the foot of a side, or if the line of sight came past one through a narrow gap.
-    highp float side = clamp((met.x * away) - 0.25, 0.0, 1.0);
+    highp float side = clamp((met.x * away) - 0.25, 0.0, 1.0), top = max(met.y, met.z), foot = min(met.y, met.z);
     edge = edge || ((gap < narrow) && (abs(met.w) > gap));
-    edge = edge || ((side < 1.0) ? (abs(met.w) < narrow) : (-min(met.y, met.z) * away < 0.7));
+    edge = edge || ((side < 1.0) ? (abs(met.w) < narrow) : (-foot * away < 0.7));
 
-    // Right at the outline the picture is half of what lies in front of the side, so take the colour from just behind it.
-    highp vec2 at = spotAt(place, lean);
-    highp float solid = met.y < met.z ? -1.0 : 1.0, depth = solid * met.w;
-    highp float behind = reliefSides.y * min(1.0, abs(met.y - met.z) * away);
-    if ( (depth >= 0.0) && (depth < behind) ) at = deeper(at, solid * (behind - depth));
-    return vec3(at, side);
+    Seen seen = Seen(spotAt(place, lean), side, vec2(0.0), vec2(0.0), met.y < met.z ? -1.0 : 1.0, 1.0);
+    highp float depth = seen.solid * met.w, behind = reliefSides.y * min(1.0, (top - foot) * away);
+    bool rim = (depth >= 0.0) && (depth < behind);
+    if ( rim || (side > 0.0) ) {
+      seen.into = seen.solid * inwards(seen.at);
+      highp mat2 cells = inPicture();
+      seen.outline = seen.at - (cells * (depth * seen.into));
+      // Right at the outline the picture is half of what lies in front of the side, so take the colour from just behind it.
+      if ( rim ) seen.at += cells * ((behind - depth) * seen.into);
+      highp float facing = dot(seen.into, vec2(0.7071)), up = -foot / max(0.00001, top - foot);
+      seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
+    }
+    return seen;
   }
 
-  /** The colour of what look() found. Light comes from above, so a side is darker. */
-  vec4 colourOf(highp vec3 seen, highp vec2 artDx, highp vec2 artDy) {
-    highp vec2 at = seen.xy;
+  /** The colour of the picture at a spot. */
+  vec4 artAt(highp vec2 at, highp vec2 artDx, highp vec2 artDy) {
     if ( reliefEndless ) at = 1.0 - abs(1.0 - mod(at, 2.0));
     else if ( !within(at) ) return vec4(0.0);
-    vec4 colour = textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy);
-    return vec4(colour.rgb * (1.0 - (${SHADE} * seen.z)), colour.a);
+    return textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy);
+  }
+
+  /**
+   * The colour of a sheer side: that of the thing it belongs to, a little way in from its outline. It mixes nine spots, but
+   * leaves out what is much darker than the rest, which is the line drawn around the thing.
+   */
+  vec4 sideColour(Seen seen, highp vec2 artDx, highp vec2 artDy) {
+    highp mat2 cells = reliefSides.y * inPicture();
+    vec4 spots[9];
+    float bright[9], mean = 0.0, count = 0.001;
+    for ( int i = 0; i < 9; i++ ) {
+      highp float along = 1.5 * float(i - 4), deep = 1.0 + (0.75 * float(((5 * i) + 7) % 9));
+      highp vec2 at = seen.outline + (cells * ((deep * seen.into) + (along * vec2(-seen.into.y, seen.into.x))));
+      float counts = (seen.solid * cellAt(at).b > 0.0) ? 1.0 : 0.0;
+      spots[i] = counts * artAt(at, artDx, artDy);
+      bright[i] = dot(spots[i].rgb, vec3(0.2126, 0.7152, 0.0722));
+      mean += bright[i];
+      count += counts;
+    }
+    mean = max(0.001, mean / count);
+    vec4 colour = 0.001 * spots[4];
+    float total = 0.001;
+    for ( int i = 0; i < 9; i++ ) {
+      float share = clamp((2.0 * bright[i] / mean) - 1.0, 0.0, 1.0);
+      colour += share * spots[i];
+      total += share;
+    }
+    return vec4(seen.light * colour.rgb, colour.a) / total;
+  }
+
+  /** The colour of what look() found. */
+  vec4 colourOf(Seen seen, highp vec2 artDx, highp vec2 artDy) {
+    vec4 colour = artAt(seen.at, artDx, artDy);
+    return (seen.side > 0.0) ? mix(colour, sideColour(seen, artDx, artDy), seen.side) : colour;
   }
 
   /** The colour of the picture seen at this pixel. */

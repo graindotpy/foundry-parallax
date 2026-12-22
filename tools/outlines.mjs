@@ -1,10 +1,11 @@
 /**
  * Finds outlines in a Dungeondraft map, which is quicker and closer than tracing them from its picture:
  *
- *   node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--level name]
+ *   node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]
  *
- * For each spot, in squares from the map's top left corner, it lists the patterns that cover it and the objects next to
- * it, starting with what lies on top. Add the number of one of them, as in 6,9,3, to get it as an area for a plan.
+ * For each spot, in squares from the map's top left corner, it lists the closed walls and patterns around it and the
+ * objects next to it, starting with what lies on top. Add the number of one of them, as in 6,9,3, to get it as an area for
+ * a plan. README.md says what the options do.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -21,78 +22,202 @@ const CLOSE = 0.005;
 /** How near an object has to be to count as next to a spot. */
 const NEAR = 1;
 
+/** The radius that an object gets as long as nobody knows better. */
+const UNKNOWN = 0.5;
+
+/**
+ * The part of some of Dungeondraft's own objects that stands up, without their feet, at a scale of 1: the middle and the
+ * radius of a round one, or the middle and half the width of a square one. Measured on pictures, up to the outer edge of
+ * the line drawn around it.
+ */
+const BODIES = Object.freeze({
+  altar_04: { round: [0, 0, 0.496] },
+  cauldron_03: { round: [0, 0.0045, 0.293] },
+  pillar_stone_28: { square: [0, 0, 0.187] },
+  pillar_stone_30: { round: [-0.003, 0.0012, 0.2505] },
+  pillar_stone_33: { round: [-0.0069, 0.0044, 0.249] }
+});
+
 const round = value => Math.round(value * 1000) / 1000;
+const inWords = value => String(Number(value.toFixed(2)));
+const nameOf = ({ texture }) => path.posix.basename(texture, path.posix.extname(texture));
 
 /** The numbers in a value such as "Vector2( 1, 2 )". */
 const numbers = text => text.slice(text.indexOf("(")).match(/-?[\d.]+(e[-+]?\d+)?/g)?.map(Number) ?? [];
 
+/** The points in a list of numbers, across and down in turn. */
+const points = flat => Array.from({ length: flat.length / 2 }, (_, i) => [flat[2 * i], flat[(2 * i) + 1]]);
+
+/* -------------------------------------------- */
+/*  Outlines                                    */
+/* -------------------------------------------- */
+
 /** Leave out the points that a line can do without. */
-function simplify(points) {
+function simplify(line) {
   let furthest = 0, most = CLOSE;
-  points.forEach(([x, y], i) => {
-    const away = distanceToLine(x, y, points[0], points.at(-1));
+  line.forEach(([x, y], i) => {
+    const away = distanceToLine(x, y, line[0], line.at(-1));
     if ( away > most ) [furthest, most] = [i, away];
   });
-  if ( !furthest ) return [points[0], points.at(-1)];
-  return [...simplify(points.slice(0, furthest + 1)), ...simplify(points.slice(furthest)).slice(1)];
+  if ( !furthest ) return [line[0], line.at(-1)];
+  return [...simplify(line.slice(0, furthest + 1)), ...simplify(line.slice(furthest)).slice(1)];
 }
 
+const tidy = ring => simplify([...ring, ring[0]]).slice(0, -1).map(point => point.map(round));
+
+/** How wide and how high an outline is. */
+const sizeOf = ring => [0, 1].map(axis => ring.map(point => point[axis])).map(values => inWords(Math.max(...values) - Math.min(...values)));
+
 /** The outline of a pattern, in squares. */
-function patternRing({ position, shape_rotation: turn, scale, points }) {
-  const [left, top] = numbers(position), [wide, tall] = numbers(scale), flat = numbers(points);
-  const ring = [];
-  for ( let i = 0; i < flat.length; i += 2 ) {
-    const x = flat[i] * wide, y = flat[i + 1] * tall;
-    ring.push([left + (x * Math.cos(turn)) - (y * Math.sin(turn)), top + (x * Math.sin(turn)) + (y * Math.cos(turn))]
-      .map(value => value / SQUARE));
+function patternRing({ position, shape_rotation: turn, scale, points: list }) {
+  const [left, top] = numbers(position), [wide, tall] = numbers(scale);
+  return points(numbers(list)).map(([px, py]) => {
+    const x = px * wide, y = py * tall;
+    return [left + (x * Math.cos(turn)) - (y * Math.sin(turn)), top + (x * Math.sin(turn)) + (y * Math.cos(turn))].map(value => value / SQUARE);
+  });
+}
+
+/**
+ * Move an outline to the edge of a line that is drawn along it. Where the corners of such a line open up, Dungeondraft cuts
+ * them off.
+ * @param {[number, number][]} ring
+ * @param {number} by                  How far outwards, in squares; below 0 is inwards
+ * @returns {[number, number][]}
+ */
+export function growRing(ring, by) {
+  if ( !by ) return ring;
+  const next = i => ring[(i + 1) % ring.length];
+  const turn = Math.sign(ring.reduce((sum, [x, y], i) => sum + (x * next(i)[1]) - (next(i)[0] * y), 0)), out = by * turn;
+  let edges = ring.flatMap(([x, y], i) => {
+    const [a, b] = next(i), length = Math.hypot(a - x, b - y);
+    if ( length < 1e-6 ) return [];
+    const way = [(a - x) / length, (b - y) / length], [dx, dy] = [way[1] * out, -way[0] * out];
+    return [{ from: [x + dx, y + dy], to: [a + dx, b + dy], way }];
+  });
+  while ( edges.length > 2 ) {
+    const corners = edges.map((edge, i) => {
+      const { from, to, way } = edges.at(i - 1), bend = (way[0] * edge.way[1]) - (way[1] * edge.way[0]);
+      if ( Math.abs(bend) < 1e-6 ) return [edge.from];
+      if ( bend * out > 0 ) return [to, edge.from];
+      const along = (((edge.from[0] - from[0]) * edge.way[1]) - ((edge.from[1] - from[1]) * edge.way[0])) / bend;
+      return [[from[0] + (along * way[0]), from[1] + (along * way[1])]];
+    });
+    // An edge that comes out the wrong way round was too short to be left over.
+    const gone = edges.findIndex(({ way }, i) => {
+      const [x, y] = corners[i].at(-1), [a, b] = corners[(i + 1) % edges.length][0];
+      return ((a - x) * way[0]) + ((b - y) * way[1]) < 0;
+    });
+    if ( gone < 0 ) return corners.flat().map(point => point.map(round));
+    edges = edges.filter((_, i) => i !== gone);
   }
-  return ring;
+  return [];
+}
+
+/* -------------------------------------------- */
+/*  What is on the map                          */
+/* -------------------------------------------- */
+
+/** The part of an object that stands up, as the circle or outline of an area. */
+function bodyOf({ position, scale, rotation = 0, mirror }, body) {
+  const [x, y] = numbers(position).map(value => value / SQUARE), [size] = numbers(scale);
+  const spot = (dx, dy) => {
+    const across = size * (mirror ? -dx : dx), down = size * dy;
+    return [x + (across * Math.cos(rotation)) - (down * Math.sin(rotation)), y + (across * Math.sin(rotation)) + (down * Math.cos(rotation))];
+  };
+  if ( body.square ) {
+    const [dx, dy, half] = body.square;
+    return { outline: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([across, down]) => spot(dx + (across * half), dy + (down * half)).map(round)) };
+  }
+  const [dx, dy, radius] = body.round;
+  return { circle: [...spot(dx, dy), size * radius].map(round) };
 }
 
 /**
  * Find what is drawn at a spot.
+ * @typedef {{what: string, area: object, object?: object}} Found    With the object in the file, if it is one
  * @param {object} level    A level of a Dungeondraft file
  * @param {number} x        In squares from the map's top left corner
  * @param {number} y
- * @returns {{what: string, area: object}[]}
+ * @returns {Found[]}
  */
 export function outlinesAt(level, x, y) {
-  const found = [];
-  const add = (item, note, area) => {
-    const name = path.posix.basename(item.texture, path.posix.extname(item.texture));
-    found.push({ layer: item.layer, what: `${name}, ${note}`, area: { name, height: 0, ...area } });
-  };
+  const walls = [], found = [];
+  for ( const wall of level.walls ?? [] ) {
+    const ring = points(numbers(wall.points)).map(point => point.map(value => value / SQUARE));
+    if ( !wall.loop || !inRing(ring, x, y) ) continue;
+    walls.push({ what: `${nameOf(wall)}, a wall round ${sizeOf(ring).join(" by ")} squares`, area: { name: nameOf(wall), height: 0, outline: tidy(ring) } });
+  }
   for ( const pattern of level.patterns ) {
     const ring = patternRing(pattern);
     if ( !inRing(ring, x, y) ) continue;
-    const [width, height] = [0, 1].map(axis => {
-      const along = ring.map(point => point[axis]);
-      return Number((Math.max(...along) - Math.min(...along)).toFixed(2));
+    found.push({
+      layer: pattern.layer, what: `${nameOf(pattern)}, ${sizeOf(ring).join(" by ")} squares, #${pattern.color.slice(-6)}`,
+      area: { name: nameOf(pattern), height: 0, outline: tidy(ring) }
     });
-    const outline = simplify([...ring, ring[0]]).slice(0, -1).map(point => point.map(round));
-    add(pattern, `${width} by ${height} squares, #${pattern.color.slice(-6)}`, { outline });
   }
   for ( const object of level.objects ) {
-    const [across, down] = numbers(object.position).map(value => value / SQUARE);
+    const [across, down] = numbers(object.position).map(value => value / SQUARE), body = BODIES[nameOf(object)];
     if ( Math.hypot(across - x, down - y) > NEAR ) continue;
-    add(object, "an object (read its size off the picture)", { circle: [round(across), round(down), 0.5] });
+    const size = body && inWords(2 * numbers(object.scale)[0] * Object.values(body)[0][2]);
+    found.push({
+      layer: object.layer, object, what: `${nameOf(object)}, an object ${body ? `${size} squares across` : "(read its size off the picture)"}`,
+      area: { name: nameOf(object), height: 0, ...(body ? bodyOf(object, body) : { circle: [round(across), round(down), UNKNOWN] }) }
+    });
   }
-  return found.reverse().sort((a, b) => b.layer - a.layer).map(({ what, area }) => ({ what, area }));
+  return [...walls, ...found.reverse().sort((a, b) => b.layer - a.layer).map(({ layer, ...rest }) => rest)];
 }
 
+/** Do this to a value, or to each of them if there are several. */
+const each = (value, several, change) => (several ? value.map(change) : change(value));
+
+/**
+ * Make one of the things found into an area for a plan.
+ * @param {object} level
+ * @param {Found} found
+ * @param {object} [options]
+ * @param {boolean} [options.all]    With every other object of the same kind in it
+ * @param {number} [options.size]    An object's radius in squares, read off the picture. The others get theirs by their scale.
+ * @param {number} [options.grow]    Move the outline this many squares outwards, or inwards if it is below 0
+ * @returns {object}
+ */
+export function areaFor(level, { what, area, object }, { all = false, size, grow = 0 } = {}) {
+  let { outline, circle } = area;
+  if ( all || size ) {
+    if ( !object ) throw new Error(`${what}: only objects have copies and a size.`);
+    const body = (!size && BODIES[nameOf(object)]) || { round: [0, 0, (size || UNKNOWN) / numbers(object.scale)[0]] };
+    const bodies = level.objects.filter(copy => all ? copy.texture === object.texture : copy === object).map(copy => bodyOf(copy, body));
+    [outline, circle] = ["outline", "circle"].map(key => bodies[0][key] && (all ? bodies.map(copy => copy[key]) : bodies[0][key]));
+  }
+  if ( outline ) outline = each(outline, Array.isArray(outline[0][0]), ring => growRing(ring, grow));
+  if ( circle ) circle = each(circle, Array.isArray(circle[0]), ([x, y, radius]) => [x, y, round(radius + grow)]);
+  return { name: area.name, height: 0, ...(outline ? { outline } : { circle }) };
+}
+
+/* -------------------------------------------- */
+
 function main() {
-  const { values, positionals: [file, ...spots] } = parseArgs({ allowPositionals: true, options: { level: { type: "string" } } });
-  if ( !spots.length ) throw new Error("Which map, and where? node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--level name]");
+  const { values, positionals: [file, ...spots] } = parseArgs({
+    allowPositionals: true,
+    options: { all: { type: "boolean" }, grow: { type: "string" }, size: { type: "string" }, level: { type: "string" } }
+  });
+  if ( !spots.length ) throw new Error("Which map, and where? node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]");
   const { width, height, levels } = JSON.parse(readFileSync(file, "utf8")).world;
   const names = Object.values(levels).map(level => level.label);
   const level = Object.values(levels).find(({ label }) => label === (values.level ?? names[0]));
   if ( !level ) throw new Error(`There is no level "${values.level}". The levels are: ${names.join("; ")}.`);
+  const [grow, size] = [values.grow, values.size].map(value => value && Number(value));
+  if ( Number.isNaN(grow) || Number.isNaN(size) ) throw new Error("--grow and --size take a number of squares, such as --grow=-0.1");
   for ( const spot of spots ) {
     const [x, y, wanted] = spot.split(",").map(Number);
     const found = outlinesAt(level, x, y);
-    if ( wanted > found.length ) throw new Error(`There is no number ${wanted} at ${x},${y}.`);
-    if ( wanted ) console.log(JSON.stringify(found[wanted - 1].area));
-    else console.log([`${level.label} (${width} by ${height} squares), at ${spot}:`, ...found.map(({ what }, i) => `${i + 1}. ${what}`)].join("\n"));
+    if ( wanted ) {
+      if ( !found[wanted - 1] ) throw new Error(`There is no number ${wanted} at ${x},${y}.`);
+      console.log(JSON.stringify(areaFor(level, found[wanted - 1], { all: values.all, size, grow })));
+    }
+    else {
+      const lines = found.length ? found.map(({ what }, i) => `${i + 1}. ${what}`) : ["Nothing is drawn here."];
+      console.log([`${level.label} (${width} by ${height} squares), at ${spot}:`, ...lines].join("\n"));
+    }
   }
 }
 
