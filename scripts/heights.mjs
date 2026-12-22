@@ -168,6 +168,13 @@ export function splitParts(rings) {
     .map(outer => [outer, ...rings.filter(ring => (depth.get(ring) === depth.get(outer) + 1) && holds(outer, ring))]);
 }
 
+/** How far a spot is from the line between two points. */
+export function distanceToLine(x, y, [x1, y1], [x2, y2]) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const along = Math.min(1, Math.max(0, (((x - x1) * dx) + ((y - y1) * dy)) / ((dx * dx) + (dy * dy) || 1)));
+  return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
+}
+
 /** A spot well inside a part, for its label: of a grid of spots, the one furthest from the part's outline and holes. */
 export function labelSpot(rings) {
   const STEPS = 24;
@@ -179,11 +186,7 @@ export function labelSpot(rings) {
     for ( let j = 1; j < STEPS; j++ ) {
       const x = left + ((across * i) / STEPS), y = top + ((down * j) / STEPS);
       if ( rings.filter(ring => inRing(ring, x, y)).length !== 1 ) continue;
-      const away = Math.min(...edges.map(([[x1, y1], [x2, y2]]) => {
-        const dx = x2 - x1, dy = y2 - y1;
-        const along = Math.min(1, Math.max(0, (((x - x1) * dx) + ((y - y1) * dy)) / ((dx * dx) + (dy * dy) || 1)));
-        return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
-      }));
+      const away = Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to)));
       if ( away > most + 1e-9 ) { most = away; best = [x, y]; }
     }
   }

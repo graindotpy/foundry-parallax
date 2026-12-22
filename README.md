@@ -31,8 +31,13 @@ pictures.
    ```
 
    For a scene that already exists, start from `api.read(scene)`, which also lists its tiles and where they are.
-2. **Write the areas and tiles** into the plan. If the map was drawn by a script or in Dungeondraft, take outlines from
-   there (256 of its units are one square) instead of tracing the picture.
+2. **Write the areas and tiles** into the plan. If the map was drawn in Dungeondraft, take outlines from its file instead
+   of tracing the picture. First list what is drawn at a spot, then ask for one of the list by its number:
+
+   ```
+   node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12
+   node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12,3
+   ```
 3. **Preview it.** Take pictures with the raised part near the edge of the screen, where it leans most. The page that is
    made along the way shows the whole effect and holds everything it needs, so it can be sent to someone to approve.
 
@@ -142,6 +147,14 @@ are, so use smaller copies if it has to be small.
 `across,down,width` in squares, `heights` for the whole map with numbered squares, names and heights, or both, such as
 `9,12,5,heights`. Close up, tenths of squares are numbered.
 
+## Outline tool
+
+`node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--level name]`
+
+It lists the patterns that cover a spot in a Dungeondraft map and the objects next to it, starting with what lies on top.
+With a number from that list, it prints that one as an area for a plan: a pattern with its outline, an object as a circle
+whose size has to come from the picture. Positions match a picture of the whole map.
+
 ## How it works
 
 - Only how pictures are drawn changes. `scripts/shader.mjs` subclasses the shaders that Foundry draws tiles and scene
@@ -167,7 +180,7 @@ are, so use smaller copies if it has to be small.
   `tools/live/fk-live.mjs`; instance `px2` by default). It measures on screenshots how far things lean, tries the
   settings windows and the API, and saves pictures in `live-test/parallax-shots`. Any map in
   `live-test/parallax-art/<map>` (a `plan.json` and its pictures) is tried as well, with its speed.
-- `scripts/heights.mjs`, `plan.mjs` and `view.mjs` have no Foundry in them, and the preview tool runs on them too.
+- `scripts/heights.mjs`, `plan.mjs` and `view.mjs` have no Foundry in them, and the tools run on them too.
 
 ## Releases
 
