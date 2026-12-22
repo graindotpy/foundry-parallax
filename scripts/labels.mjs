@@ -38,16 +38,16 @@ export function drawLabels() {
     if ( !settings || (settings.shape === "auto") ) continue;
     const { x, y, width, height } = tile;
     const corners = [[0, 0], [width, 0], [width, height], [0, height]].map(([dx, dy]) => new PIXI.Point(x + dx, y + dy));
-    label(fileName(tile.texture.src), settings.height, corners);
+    label(fileName(tile.texture.src), settings.height, corners, [], 0);
   }
   if ( backdrop ) text(game.i18n.localize("GSPX.Backdrop.Label"), backdrop, sceneX + (size * 2), sceneY + size);
 }
 
 /** Outline one part and write its name and height in the middle. */
-function label(name, height, outline, holes = []) {
+function label(name, height, outline, holes = [], fill = 0.2) {
   const color = height < 0 ? LOWERED : RAISED;
   const graphics = layer.addChild(new PIXI.Graphics());
-  graphics.lineStyle({ width: Math.max(2, canvas.dimensions.size / 24), color }).beginFill(color, 0.2).drawPolygon(outline);
+  graphics.lineStyle({ width: Math.max(2, canvas.dimensions.size / 24), color }).beginFill(color, fill).drawPolygon(outline);
   for ( const hole of holes ) graphics.beginHole().drawPolygon(hole).endHole();
   graphics.endFill();
   const { x, y, width, height: tall } = new PIXI.Polygon(outline).getBounds();

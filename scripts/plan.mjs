@@ -369,13 +369,13 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   if ( problems.length ) throw new PlanError(problems);
   report.tiles = tiles.filter(tile => updates.has(tile._id)).map(tile => fileName(tile.texture.src));
 
-  // Tokens stay flat, so a raised or lowered floor seems to slide about under their feet.
+  // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   const shapes = areas.map(readArea);
   for ( const token of scene.tokens ?? [] ) {
     const x = ((token.x - map.x) / scene.grid.size) + (token.width / 2) - origin[0];
     const y = ((token.y - map.y) / scene.grid.size) + (token.height / 2) - origin[1];
     const under = shapes.filter(area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1)).at(-1);
-    if ( under?.height ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
+    if ( Math.abs(under?.height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
   }
 
   return {

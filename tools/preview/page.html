@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>/*TITLE*/</title>
+<meta name="claude:search" content="An interactive preview of a tabletop battle map with a parallax effect. Drag to move, scroll or pinch to zoom, compare it with the flat map, change the strength, and show the name and height of each raised or lowered part. The map fills the screen above a small dark control bar.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--ground:#141a1c;--panel:#212a2d;--line:#48575b;--ink:#edf1f0;--soft:#b4c1c1;--on:#a5dccb}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:var(--ground);color:var(--ink);font:16px/1.4 system-ui,sans-serif;overflow:hidden}
+body{display:grid;grid-template-rows:minmax(0,1fr) auto}
+main{position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#map{touch-action:none;cursor:grab}
+#map:active{cursor:grabbing}
+#labels{pointer-events:none}
+#map:focus-visible{outline:3px solid var(--on);outline-offset:-3px}
+footer{background:var(--panel);padding:8px 16px;display:flex;flex-wrap:wrap;gap:4px 24px;align-items:center}
+h1{font-size:18px;line-height:1.2;margin:0}
+.pick{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+button{font:inherit;color:var(--ink);background:none;border:0;min-height:44px;padding:0 16px;cursor:pointer}
+.pick button+button{border-left:1px solid var(--line)}
+button[aria-pressed=true]{background:var(--on);color:#10211c}
+button:focus-visible,input:focus-visible{outline:3px solid var(--on);outline-offset:2px}
+label{display:flex;gap:10px;align-items:center;min-height:44px}
+input{accent-color:var(--on);width:140px;height:24px}
+p{margin:0;color:var(--soft);font-size:15px}
+.bare{grid-template-rows:100%}
+.bare footer{display:none}
+</style>
+</head>
+<body>
+<main>
+  <canvas id="map" tabindex="0" aria-label="The map. Drag to move, scroll to zoom."></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+</main>
+<footer>
+  <h1>/*TITLE*/</h1>
+  <div class="pick" role="group" aria-label="What to show">
+    <button data-show="parallax">Parallax</button><button data-show="flat">Flat</button><button data-show="heights">Heights</button>
+  </div>
+  <label for="strength">Strength <input id="strength" type="range" min="0" max="2" step="0.1" value="1"></label>
+  <p id="note">Drag to move, scroll or pinch to zoom.</p>
+</footer>
+<div id="pictures" hidden>/*PICTURES*/</div>
+<script id="plan" type="application/json">/*PLAN*/</script>
+<script>
+{
+/*SCRIPT*/
+}
+</script>
+</body>
+</html>

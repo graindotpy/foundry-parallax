@@ -138,6 +138,7 @@ test("a token on a raised or lowered floor gives a warning", () => {
   assert.deepEqual(report.warnings, [{ key: "TokenOnArea", data: { token: "Ghoul", area: "Pit" } }]);
   const ring = { ...pit, outline: [pit.outline, [[2, 2], [4, 2], [4, 4], [2, 4]]] };
   assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [ring] }).report.warnings, []);
+  assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [{ ...pit, height: -5 }] }).report.warnings, [], "nobody notices one square");
 });
 
 test("floor tiles follow the map, and overhead tiles stay flat unless they are told otherwise", () => {

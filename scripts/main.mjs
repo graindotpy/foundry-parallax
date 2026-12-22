@@ -90,13 +90,14 @@ async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
 
 /**
  * Move the view so that a spot on the map is in the middle of the screen.
- * @param {number} x         Squares from the map's top left corner
+ * @param {number} x           Squares from the map's top left corner
  * @param {number} y
- * @param {number} [zoom]    Screen pixels per scene pixel
+ * @param {number} [across]    How many squares to show from side to side; as many as now if left out
  */
-function look(x, y, zoom = canvas.stage.scale.x) {
+function look(x, y, across) {
   const { sceneX, sceneY, size } = canvas.dimensions;
-  canvas.pan({ x: sceneX + (x * size), y: sceneY + (y * size), scale: zoom });
+  const scale = across ? canvas.screenDimensions[0] / (across * size) : undefined;
+  canvas.pan({ x: sceneX + (x * size), y: sceneY + (y * size), scale });
 }
 
 /** Draw everything flat, with the name and height of each raised or lowered area over it. */

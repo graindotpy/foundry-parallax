@@ -1,0 +1,62 @@
+---
+category: Maps and scenes
+audience: GM
+---
+
+# Parallax
+
+Gives maps depth: mountains, pillars and hanging chains lean as you move the view, and pits sink into the floor.
+
+## What it's for
+
+A battle map is a flat picture, so a cliff and a rug look equally tall. With this module the tall parts of a map lean away from the middle of your screen as you pan and zoom, and the deep parts sink away, the way they would if you were looking down on the real place. A mountain's foot stays where it is while its peak moves, so it looks like one solid thing that rises from the ground.
+
+Only the look of the map changes. Tokens, walls, doors, lights, the grid and measuring all work exactly as before.
+
+## When to use it
+
+Use it on maps with something tall or deep that nobody walks on: cliffs and rocks, pillars and statues, walls seen from above, chasms and pits, hanging chains, roofs, bridges overhead, or a storm far below a tower.
+
+Leave the floor that characters walk on alone. Tokens always stay flat on the map, so a raised balcony would seem to slide about under the feet of whoever stands on it. A low step or platform, up to about one square high, is fine.
+
+A map does nothing until its heights have been filled in, so you can turn the module on in any world without changing how your other maps look.
+
+## How it plays at the table
+
+There is nothing to click. Move around the map and the scenery leans; stop and it stays still. Everybody at the table sees it for their own view, and anyone who doesn't like the movement can turn it down or off for themselves.
+
+Overhead tiles still fade when a token walks under them.
+
+### Giving a map its heights
+
+The easy way is to ask Claude: "Add parallax to the Crimson Hall." Claude works out which parts of the map are raised or lowered, can show you a preview to approve before anything changes, and puts the result on the scene. Each part gets a name and a height, such as "Ice mountain, 60 ft".
+
+If Claude gives you a plan as text instead, open the scene's settings, go to the **Parallax** tab, click **Paste plan** and paste it in. **Copy plan** there gives you the scene's plan as text, to keep as a backup or to hand to Claude for changes.
+
+### Checking and changing heights
+
+- **Show parallax heights**, the mountain button among the Tiles tools on the left, draws the map flat and puts an outline with a name and a height over every raised part (orange) and lowered part (blue). Click it again to go back.
+- The **Parallax** tab in the scene's settings lists the raised and lowered areas. Change a height or remove an area, and the map behind the window shows it straight away. Save to keep it, or close the window to forget it.
+- The same tab has a height for the scene's backdrop, for a map that is a tile over something far below, and a height picture for terrain that is too intricate for outlines.
+
+### Tiles
+
+A tile that lies on the floor follows the heights of the map by itself. For anything else, open the tile's settings and pick a shape on its **Parallax** tab:
+
+| Shape | What it does | Good for |
+| --- | --- | --- |
+| Automatic | Follows the map when it lies on the floor, and stays flat when it's overhead | Rugs, rubble, a map that is itself a tile |
+| Flat | Never moves | Anything that has to stay lined up with the grid |
+| Level | All of it is at one height | Hanging chains, roofs, bridges, beams |
+| Rooted | Its outline stays on the ground and it rises to its middle | Rocks, hills, trees, tents |
+| Leaning | One end is on the ground and it rises to the other end | Leaning spires, ramps, fallen pillars |
+
+While a tile is selected it is drawn flat, so it lines up with its frame and is easy to place.
+
+## Settings
+
+Found under **Game Settings > Configure Settings > [Grainserver] Parallax**.
+
+| Setting | Who | Default | What it does |
+| --- | --- | --- | --- |
+| Parallax strength | Each person | 100% | How far raised and lowered scenery leans on your own screen, from 0 to 200%. Turn it down if the movement bothers you or your computer struggles. At 0 the module is off for you. |
