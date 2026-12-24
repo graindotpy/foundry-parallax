@@ -306,6 +306,9 @@ function depthInside(rings, left, top, cols, rows) {
 /** A raised part that goes further than this from the walls that block sight, in squares, is a floor and not a wall. */
 const WALL_REACH = 1;
 
+/** The corner of a platform is this far from the part of it that is no wall, and a little: the diagonal of WALL_REACH. */
+const ROUND_CORNER = 1.5 * WALL_REACH;
+
 /** How close to such a wall a raised part has to come to belong to it. */
 const TOUCHES = 0.1;
 
@@ -337,22 +340,30 @@ function lineDistances(lines, cols, rows, cells) {
  * @param {number} h
  * @param {(x: number, y: number) => number} away    How far a cell is from the nearest wall that blocks sight, in squares
  * @param {{cellWidth: number, cellHeight: number}} cell
- * @returns {Uint8Array|null}      Null if there are none
+ * @returns {Float32Array|null}    For each cell of a wall how far around it to look for the floor beside it, in squares, and 0
+ *   for the others. Null if there are none. It is the same all across a wall, so that its lit part ends in a straight line.
  */
 function wallCells(depth, w, h, away, cell) {
-  const near = new Uint8Array(w * h).fill(1);
+  const near = new Uint8Array(w * h).fill(1), far = new Float32Array(w * h);
   let nearest = Infinity, floor = false;
   for ( let k = 0; k < near.length; k++ ) {
     if ( depth[k] < 0 ) continue;
-    const far = away(k % w, Math.floor(k / w));
-    nearest = Math.min(nearest, far);
-    if ( far > WALL_REACH ) { near[k] = 0; floor = true; }
+    far[k] = away(k % w, Math.floor(k / w));
+    nearest = Math.min(nearest, far[k]);
+    if ( far[k] > WALL_REACH ) { near[k] = 0; floor = true; }
   }
   if ( nearest > TOUCHES ) return null;
-  if ( !floor ) return near;
-  const open = { left: true, top: true, right: true, bottom: true };
-  const cells = Uint8Array.from(edgeDistance(near, w, h, { ...cell, open }), d => (d > 2 * WALL_REACH ? 1 : 0));
-  return cells.some((is, k) => is && (depth[k] >= 0)) ? cells : null;
+  const size = { ...cell, open: { left: true, top: true, right: true, bottom: true } };
+  const toFloor = floor ? edgeDistance(near, w, h, size) : null;
+  const inside = edgeDistance(Uint8Array.from(depth, d => (d < 0 ? 0 : 1)), w, h, size);
+  let any = false;
+  const reach = new Float32Array(w * h);
+  for ( let k = 0; k < reach.length; k++ ) {
+    if ( toFloor && (toFloor[k] <= ROUND_CORNER) ) continue;
+    reach[k] = Math.min(WALL_REACH, (depth[k] < 0 ? away(k % w, Math.floor(k / w)) : far[k]) + inside[k]) + PAST_WALL;
+    any ||= depth[k] >= 0;
+  }
+  return any ? reach : null;
 }
 
 /** The height of a cell on a sheet from mapHeights, of which the values start at i. */
@@ -435,7 +446,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           sheet[i] = (beside || (deep >= 0)) ? own : under;
           sheet[i + 1] = (beside || (deep < 0)) ? outside : own;
           sheet[i + 2] = deep;
-          if ( beside || (deep >= 0) ) sheet[i + 3] = wall?.[k] ? away[i / 4] + PAST_WALL : 0;
+          if ( beside || (deep >= 0) ) sheet[i + 3] = wall?.[k] ?? 0;
         }
       }
     }

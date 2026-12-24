@@ -85,8 +85,9 @@ pictures.
   such as that of the windows in a rim, move the outline a tenth of a square.
 - **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Leave
   doors, and the wall right around them, on the ground. Where a raised part runs along a wall that blocks sight, and is
-  nowhere thicker than a square from it, it counts as a wall: players see it, and light falls on it, as on the floor right
-  beside it. A stretch without such a wall is drawn like any raised part. A bigger raised thing with such a wall along its edge shows its sides only to a Gamemaster.
+  nowhere thicker than a square from it, it counts as a wall: players see it, and light falls on it, as on the floor
+  right beside it. A stretch without such a wall is drawn like any raised part. A bigger raised thing with such a wall
+  along its edge shows its sides only to a Gamemaster.
 - **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
   floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
   them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.

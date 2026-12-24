@@ -665,23 +665,29 @@ try {
       tokens: [{ name: "GSPX Seer", at: [7, 7], src: PICTURES.token, sight: { enabled: true, range: 100 } }]
     };
     const see = async () => {
-      await page.evaluate(async () => { canvas.tokens.activate(); canvas.tokens.placeables[0].control(); await canvas.fog.sync?.(); });
+      await page.evaluate(async () => { canvas.tokens.activate(); canvas.tokens.placeables[0].control(); });
       await page.waitForTimeout(1000);
     };
     /** How bright spots are: the tops of the walls on the left, at the top and between the rooms, and the floors in the room, beyond the wall and next door. */
     const bright = async save => {
       await look(WHOLE, { save });
       return page.evaluate(() => Object.fromEntries(Object.entries({ left: [2.95, 6, 30], top: [7, 2.95, 30], between: [12.1, 6, 30], room: [5, 6, 0], beyond: [1.5, 6, 0], next: [15, 6, 0], far: [17.1, 6, 30] })
-        .map(([name, spot]) => [name, Math.max(...gspxTest.pixel(...spot))])));
+        .map(([name, spot]) => {
+          const [r, g, b] = gspxTest.pixel(...spot), most = Math.max(r, g, b);
+          // The tops are cyan. One with the colour of the floor is as wrong as a black one.
+          return [name, (spot[2] && (most > 20) && (r > most / 2)) ? -1 : most];
+        })));
     };
     const sees = ({ left, top, between }) => Math.min(left, top, between) > 150;
+    /** Are the tops as bright as the floor beside them? */
+    const matches = ({ left, top, between, room }) => [left, top, between].every(value => Math.abs(value - room) < 15);
     const hides = ({ beyond, next, far }) => Math.max(beyond, next, far) < 110;
 
     const day = await makeScene("Walls", PICTURES.rooms, { ...setup, scene: { tokenVision: true, fog: { exploration: true } } });
     await show(day);
     await see();
     let seen = await bright("9 walls, seen by a token");
-    check("a token sees the tops of the walls around it, and nothing behind them", sees(seen) && hides(seen), JSON.stringify(seen));
+    check("a token sees the tops of the walls around it, and nothing behind them", sees(seen) && matches(seen) && hides(seen), JSON.stringify(seen));
     await page.evaluate(() => game.modules.get("grainserver-parallax").api.showHeights());
     await page.evaluate(() => game.modules.get("grainserver-parallax").api.showHeights(false));
 
@@ -692,7 +698,7 @@ try {
     });
     await see();
     seen = await bright("9 walls, explored");
-    check("what was seen before stays explored, tops of walls included", (seen.far > 150) && (seen.next > 150) && (seen.left > 20) && (seen.left < 200) && (seen.room > 20), JSON.stringify(seen));
+    check("what was seen before stays explored, tops of walls included", (seen.far > 150) && (seen.next > 150) && (seen.room > 20) && (seen.room < 200) && (Math.abs(seen.left - seen.room) < 15), JSON.stringify(seen));
 
     const speeds = await speed([[5, 7.5], [10, 4], [15, 7.5], [10, 11]], 22);
     check("the view moves smoothly with raised walls", speeds.fps >= 50, JSON.stringify(speeds));
@@ -708,17 +714,24 @@ try {
     await show(await night([7, 5]));
     await see();
     seen = await bright("9 walls, a light in the room");
-    check("a light in the room lights the tops of its walls", sees(seen) && hides(seen) && ((await added()) === "1,1,1"), JSON.stringify(seen));
+    check("a light in the room lights the tops of its walls", sees(seen) && matches(seen) && hides(seen) && ((await added()) === "1,1,1"), JSON.stringify(seen));
     await show(await night([15, 5]));
     await see();
     seen = await bright("9 walls, a light next door");
-    check("a light next door doesn't show on them", Math.max(seen.left, seen.top, seen.between) < 110, JSON.stringify(seen));
+    check("a light next door doesn't show on them: they are as dim as the floor in the room", matches(seen) && (seen.room < 170), JSON.stringify(seen));
     // From here the wall between the rooms leans over the lit floor next door, or away from it.
     for ( const view of [[5, 7.5, 20], [16, 7.5, 20]] ) {
       await look(view, { save: `9 walls, a light next door, from ${view[0]}` });
       const tops = await page.evaluate(() => [5, 6, 8].flatMap(y => [11.95, 12, 12.05].map(x => Math.max(...gspxTest.pixel(x, y, 30)))));
-      check(`nor when the view is at ${view[0]}`, Math.max(...tops) < 110, tops.join());
+      const floor = await page.evaluate(() => Math.max(...gspxTest.pixel(8, 5, 0)));
+      check(`nor when the view is at ${view[0]}`, tops.every(top => Math.abs(top - floor) < 15), `${tops.join()}, floor ${floor}`);
     }
+    // Where the wall between the rooms meets the one at the top: no bites out of the part beside the room.
+    await show(await night([7, 5]));
+    await see();
+    await look([9, 5, 12], { save: "9 walls, where they meet" });
+    const joint = await page.evaluate(() => [11, 11.4, 11.8, 12].flatMap(x => [2.92, 3, 3.08].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
+    check("the tops are whole up to where walls meet", Math.min(...joint) > 150, joint.join());
     await show(areas);
     check("and the next scene is left alone", (await added()) === "0,0,0", await added());
   });

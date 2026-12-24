@@ -78,8 +78,9 @@ const filterFragment = seenOnly => `precision highp float;
     vec4 guide = texture2D(guideTexture, vScreenCoord);
     if ( guide.a < 0.5 ) return;
     ${seenOnly ? "bool found = false;    // What is here already is the light on the floor behind the wall." : ""}
-    for ( int i = 0; i < 16; i++ ) {
-      float turn = 0.3927 * float(i), away = guide.b * (mod(float(i), 2.0) < 0.5 ? 1.0 : 0.6);
+    for ( int i = 0; i < 24; i++ ) {
+      float turn = 0.3927 * float(i), away = guide.b * (i < 16 ? 1.0 : 0.6);
+      if ( i >= 16 ) turn *= 2.0;
       vec2 off = guide.rg + (away * vec2(cos(turn), sin(turn)));
       ${seenOnly ? "if ( hasVision && (texture2D(visionTexture, vScreenCoord + (off / screenDimensions)).r < 0.05) ) continue;" : ""}
       vec4 there = texture2D(uSampler, clamp(vTextureCoord + (off * inputSize.zw), inputClamp.xy, inputClamp.zw));
@@ -97,9 +98,14 @@ let Guide = null;
 /** The picture of the screen that the filters go by. Like Foundry's own masks it is drawn before everything else. */
 function makeGuideClass() {
   return class ParallaxGuide extends foundry.canvas.containers.CachedContainer {
-    static textureConfiguration = {
-      scaleMode: PIXI.SCALE_MODES.NEAREST, format: PIXI.FORMATS.RGBA, type: PIXI.TYPES.HALF_FLOAT, multisample: PIXI.MSAA_QUALITY.NONE
-    };
+    static textureConfiguration = { scaleMode: PIXI.SCALE_MODES.NEAREST, format: PIXI.FORMATS.RGBA, multisample: PIXI.MSAA_QUALITY.NONE };
+
+    /** @inheritDoc */
+    createRenderTexture(options) {
+      const texture = super.createRenderTexture(options);
+      texture.baseTexture.type = PIXI.TYPES.HALF_FLOAT; // Foundry has no option for this, and whole bytes can't hold distances.
+      return texture;
+    }
 
     clearColor = [0, 0, 0, 0];
 
@@ -120,13 +126,16 @@ function makeGuideClass() {
   };
 }
 
-/** The containers to correct: what is seen now, what was seen before, and the light. */
+/**
+ * The containers to correct: what is seen now, what was seen before, and the light. Not the lighting of the background: that
+ * is a copy of the map's picture, so what is beside a wall there is the colour of the floor.
+ */
 function targets() {
-  const { background, coloration, illumination } = canvas.effects;
+  const { coloration, illumination } = canvas.effects;
   return [
     { container: canvas.masks.vision, last: true },
     { container: canvas.visibility },
-    ...[background.lighting, illumination, coloration].map(container => ({ container, seenOnly: true }))
+    ...[illumination, coloration].map(container => ({ container, seenOnly: true }))
   ].filter(({ container }) => container);
 }
 

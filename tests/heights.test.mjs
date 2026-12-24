@@ -173,7 +173,7 @@ test("a raised wall along one that blocks sight is known, with how far around it
   const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
   const field = heightsOf([wall], 10, 10, { walls: line });
   assert.equal(field.walled, true);
-  near(reachAt(field, 5, 4), 0.2, 0.04, "in the middle"); near(reachAt(field, 5.08, 4), 0.28, 0.04, "at its edge");
+  for ( const at of [4.92, 5, 5.08] ) near(reachAt(field, at, 4), 0.3, 0.04, `at ${at}`);
   assert.deepEqual([reachAt(field, 5.5, 4), reachAt(field, 2, 4)], [0, 0]);
   const kinds = {
     "no walls": [[wall], []], "a wall far off": [[wall], [[8, 1, 8, 7]]], "a floor with a wall along it": [[{ height: 5, box: [5, 1, 4, 6] }], line],
@@ -185,17 +185,20 @@ test("a raised wall along one that blocks sight is known, with how far around it
 test("a stretch of wall that nothing blocks sight along doesn't change the rest, and no part of a platform is a wall", () => {
   const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
   const long = heightsOf([{ height: 20, box: [4.9, 0, 0.2, 10] }], 10, 10, { walls: [[5, 0, 5, 5]] });
-  near(reachAt(long, 5, 2), 0.2, 0.04);
+  near(reachAt(long, 5, 2), 0.3, 0.04);
   assert.equal(reachAt(long, 5, 8), 0);
   const platform = heightsOf([{ height: 5, box: [3, 3, 4, 4] }], 10, 10, { walls: [[3, 3, 7, 3], [7, 3, 7, 7], [7, 7, 3, 7], [3, 7, 3, 3]] });
   assert.equal(platform.walled, false);
+  assert.equal(reachAt(platform, 3.05, 3.05), 0, "its corner");
+  const joined = heightsOf([{ height: 20, outline: [[0, 0], [10, 0], [10, 3], [5.1, 3], [5.1, 10], [4.9, 10], [4.9, 3], [0, 3]] }], 10, 10, { walls: [[0, 3, 10, 3], [5, 3, 5, 10]] });
+  near(reachAt(joined, 5, 3.6), 0.3, 0.04, "a thin wall that meets a thick one");
   for ( const at of [3.1, 3.9, 5, 6.9] ) assert.equal(reachAt(platform, at, 5), 0);
 });
 
 test("what lies on top of a raised wall is no wall, and walls go by the place of the map", () => {
   const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
   const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
-  near(reachAt(field, 5, 2), 0.2, 0.04);
+  near(reachAt(field, 5, 2), 0.3, 0.04);
   assert.equal(reachAt(field, 5, 4), 0);
 });
 

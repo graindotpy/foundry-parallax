@@ -203,7 +203,8 @@ function makeField() {
 /** The walls that block sight, in squares from the map's top left corner. Doors count too, whether they are open or not. */
 function sightWalls() {
   const { sceneX, sceneY, size } = canvas.dimensions;
-  return canvas.scene.walls.filter(wall => wall.sight !== CONST.WALL_SENSE_TYPES.NONE)
+  const { NONE } = CONST.EDGE_SENSE_TYPES ?? CONST.WALL_SENSE_TYPES; // The name since v14, and before
+  return canvas.scene.walls.filter(wall => wall.sight !== NONE)
     .map(({ c }) => c.map((value, i) => (value - (i % 2 ? sceneY : sceneX)) / size));
 }
 
