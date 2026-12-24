@@ -61,7 +61,10 @@ export function checkPlan(plan, scene = plan) {
   try {
     let report = use({ ...scene, tiles: placed });
     if ( plan !== scene ) report = use(plan);
-    return { plan: readPlan(data, map), warnings, report };
+    // Which tiles lie on the floor also depends on the scene's levels, which a plan doesn't list.
+    const checked = readPlan(data, map);
+    for ( const [i, { overhead }] of placed.entries() ) checked.tiles[i].overhead = overhead ?? checked.tiles[i].overhead;
+    return { plan: checked, warnings, report };
   }
   catch ( error ) {
     if ( !(error instanceof PlanError) ) throw error;

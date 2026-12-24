@@ -4,7 +4,7 @@ A Foundry VTT module that gives maps depth. Mountains, pillars and hanging chain
 screen as the view moves, and pits sink into the floor. A map's heights are one readable list, its **plan**, which
 people and scripts can write, check, preview and change.
 
-- Foundry VTT v13, any game system (tested on 13.351)
+- Foundry VTT v13 or v14, any game system (tested on 13.351 and 14.371)
 - GM-facing guide: [GUIDE.md](GUIDE.md) (shown on the Grainserver module docs site)
 - In a world, `await game.modules.get("grainserver-parallax").api.help()` returns this page for the installed version.
 
@@ -209,13 +209,19 @@ else the size has to come from the picture. Positions match a picture of the who
   they were.
 - A tile that is selected or being dragged is drawn flat, in line with its frame, unless its settings are open.
 - Everyone can set the strength for their own screen. At 0 everything is left to Foundry.
+- One version runs on Foundry v13 and v14. Plans and what is saved are the same on both, so a world that moves to v14 keeps
+  its parallax. The differences are in `scripts/plan.mjs` (`mapLevel`, `tileBox`) and `mapMesh` in `scripts/pieces.mjs`.
+- On a v14 scene with several levels, the heights belong to the level that the scene was made with. They show wherever that
+  level's picture does, also from a level above it. Pictures of other levels are flat, and tiles that are only on other
+  levels don't follow the heights (`api.read` calls them `overhead`), but can have a shape and a height of their own.
 
 ## Development
 
 - `npm test` runs the unit tests in `tests/` (Node 22, no install needed).
 - `node tests/live/run-live.mjs [instance]` runs the live test on Adam-PC's private Foundry instances (FoundryKeeper's
   `tools/live/fk-live.mjs`; instance `px2` by default). It measures on screenshots how far things lean, tries the
-  settings windows and the API, and saves pictures in `live-test/parallax-shots`. Any map in
+  settings windows and the API, and saves pictures in `live-test/parallax-shots`. `FK_LIVE_HOME` picks the test home, so run
+  it once for Foundry v13 (`live-test`, the default) and once for v14 (`live-test-v14`). Any map in
   `live-test/parallax-art/<map>` (a `plan.json` and its pictures) is tried as well, with its speed.
 - `scripts/heights.mjs`, `plan.mjs` and `view.mjs` have no Foundry in them, and the tools run on them too.
 

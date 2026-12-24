@@ -5,7 +5,7 @@
  * selecting a tile all work as if everything were flat.
  */
 import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
-import { MOD, isOverhead, readScene, readTile } from "./plan.mjs";
+import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { makeReliefShader } from "./shader.mjs";
 import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
 
@@ -52,21 +52,29 @@ export function tryScene(flags) {
   shapeScene();
 }
 
+/** The picture of the map on screen. From Foundry v14 on there is one for each level in view, and only its name tells whose it is. */
+function mapMesh() {
+  const level = mapLevel(canvas.scene);
+  if ( !level ) return canvas.primary.background;
+  return canvas.primary.levelTextures.find(mesh => mesh.name === `Level.${level.index}.background`);
+}
+
 /** Give everything on screen the heights in its settings. */
 export function shapeScene() {
   if ( !canvas.ready ) return;
   makeField();
-  const map = canvas.primary.background;
+  const map = mapMesh();
   if ( map ) {
     const { backdrop } = sceneSettings();
-    shape(map, canvas.scene.background.src ? (backdrop ? { shape: "backdrop", height: backdrop } : { shape: "auto" }) : null);
+    shape(map, mapPicture(canvas.scene) ? (backdrop ? { shape: "backdrop", height: backdrop } : { shape: "auto" }) : null);
   }
-  for ( const tile of canvas.tiles.placeables ) shapeTile(tile);
+  // These include the copies that are drawn while a tile is dragged or its settings are open.
+  for ( const { object: tile } of canvas.primary.tiles.values() ) shapeTile(tile);
 }
 
 /** Give a tile the heights in its settings. */
 export function shapeTile(tile) {
-  if ( tile.mesh ) shape(tile.mesh, readTile(tile.document.flags[MOD], isOverhead(tile.document, canvas.scene)));
+  if ( tile.mesh ) shape(tile.mesh, readTile(tile.document.flags[MOD], !liesOnFloor(tile.document, canvas.scene)));
 }
 
 /** Forget the scene that is leaving the screen. */
@@ -144,11 +152,11 @@ function clearHeights(relief) {
 
 /**
  * Is this tile being placed by hand? It is drawn flat then, so that it lines up with its frame, unless its settings
- * are open and the GM wants to see what they do.
+ * are open and the GM wants to see what they do. From Foundry v14 on, that is shown on a copy of the tile.
  */
 function isHeld(mesh) {
   const tile = mesh.object;
-  return !!tile?.document && (tile.controlled || tile.isPreview) && foundry.utils.isEmpty(tile.document.apps);
+  return !!tile?.document && (tile.previewType !== "config") && (tile.controlled || tile.isPreview) && foundry.utils.isEmpty(tile.document.apps);
 }
 
 /* -------------------------------------------- */

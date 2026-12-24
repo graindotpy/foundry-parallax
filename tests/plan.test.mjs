@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MOD, PlanError, changePlan, fileName, readArea, readPlan, readScene, readTile, writePlan } from "../scripts/plan.mjs";
+import {
+  MOD, PlanError, changePlan, fileName, heightAboveFloor, isOverhead, liesOnFloor, readArea, readPlan, readScene, readTile, tileBox, writePlan
+} from "../scripts/plan.mjs";
 
 /** A map of 30 by 20 squares with a margin of 5 squares around it, two floor tiles and an overhead one. */
 const map = { x: 500, y: 500, width: 3000, height: 2000 };
@@ -44,6 +46,49 @@ test("a plan lists the scene, its areas and every tile, in squares from the map'
   assert.deepEqual(plan.areas, [{ name: "Pit", shape: "level", height: -40, outline: pit.outline }]);
   assert.deepEqual(plan.tiles[0], { tile: "t1", picture: "chains.webp", at: [5, 8, 4, 6], elevation: 20, overhead: true, shape: "auto" });
   assert.equal(plan.tiles[1].overhead, false);
+});
+
+/** The same scene as Foundry v14 has it: a level holds the picture of the map, and tiles sit on their anchor. */
+function withLevels(elevation = { bottom: 0, top: 20 }, extra = {}) {
+  const scene = makeScene({ areas: [pit] }, extra);
+  delete scene.background;
+  delete scene.foregroundElevation;
+  scene.firstLevel = { id: "map", background: { src: "worlds/w/The%20Throne.webp" }, elevation };
+  for ( const tile of scene.tiles ) {
+    Object.assign(tile, { x: tile.x + (tile.width / 2), y: tile.y + (tile.height / 2), shape: { anchorX: 0.5, anchorY: 0.5 }, levels: new Set() });
+  }
+  return scene;
+}
+
+test("a scene of Foundry v14 gives the same plan as it did in v13", () => {
+  assert.deepEqual(readPlan(withLevels(), map), readPlan(makeScene({ areas: [pit] }), map));
+});
+
+test("a turned tile has the same box wherever its anchor is", () => {
+  const near = (a, b) => ["x", "y", "width", "height"].forEach(key => assert.ok(Math.abs(a[key] - b[key]) < 1e-9, `${key}: ${a[key]}, ${b[key]}`));
+  const box = { x: 100, y: 200, width: 400, height: 100 };
+  near(tileBox({ ...box, rotation: 90 }), box);
+  near(tileBox({ ...box, x: 300, y: 250, rotation: 90, shape: { anchorX: 0.5, anchorY: 0.5 } }), box);
+  // Turned a quarter around its middle, its own top left corner is at the top right.
+  near(tileBox({ ...box, x: 350, y: 50, rotation: 90, shape: { anchorX: 0, anchorY: 0 } }), box);
+});
+
+test("on a scene with levels, only tiles on the floor of the map's own level follow its heights", () => {
+  const scene = withLevels({ bottom: 10, top: 30 });
+  const [chains, rug] = scene.tiles;
+  Object.assign(rug, { elevation: 10 });
+  assert.ok(!isOverhead(chains, scene) && liesOnFloor(chains, scene)); // It is at 20, below this level's top.
+  assert.equal(heightAboveFloor(chains, scene), 10);
+  assert.ok(liesOnFloor(rug, scene));
+  rug.levels = new Set(["map", "cellar"]);
+  assert.ok(liesOnFloor(rug, scene));
+  rug.levels = new Set(["cellar"]);
+  assert.ok(!isOverhead(rug, scene) && !liesOnFloor(rug, scene));
+  assert.deepEqual(readPlan(scene, map).tiles.map(tile => tile.overhead), [false, true, false]);
+  for ( const top of [null, Infinity] ) {
+    const open = withLevels({ bottom: 10, top });
+    assert.deepEqual([29, 30].map(elevation => isOverhead({ elevation }, open)), [false, true]);
+  }
 });
 
 test("areas and tiles are added, and the same plan again changes nothing", () => {
