@@ -106,7 +106,7 @@ export function readArea(data) {
 /**
  * Get a tile's saved settings ready to draw.
  * @param {object} [data]       The module's flags on the tile
- * @param {boolean} [overhead]  Does the tile hang above the tokens?
+ * @param {boolean} [overhead]  Does the tile hang above the tokens, or is it on another level than the map?
  * @returns {ReturnType<typeof readShape>|null}   Null when Foundry can draw it as it is
  */
 export function readTile(data, overhead = false) {
@@ -139,13 +139,15 @@ export function readScene(data = {}) {
 /* -------------------------------------------- */
 
 /**
- * The parts of a scene that a plan needs. A Scene document and its saved data both fit.
+ * The parts of a scene that a plan needs. A Scene document fits. From Foundry v14 on, firstLevel takes the place of
+ * background and foregroundElevation.
  * @typedef {object} SceneData
  * @property {string} _id
  * @property {string} name
- * @property {{src: string}} background
+ * @property {{id: string, background: {src: string}, elevation: {bottom: number, top: number}}} [firstLevel]
+ * @property {{src: string}} [background]
+ * @property {number} [foregroundElevation]
  * @property {{size: number, distance: number, units: string}} grid
- * @property {number} foregroundElevation
  * @property {Iterable<object>} tiles
  * @property {Iterable<object>} tokens
  * @property {object} flags
@@ -160,8 +162,51 @@ export function fileName(path) {
   catch { return name; }
 }
 
+/**
+ * The level that a scene's heights belong to: the one it was made with, which holds the picture of the map. The scenes of
+ * Foundry v13 have no levels, and most of those in v14 have only this one.
+ * @param {SceneData} scene
+ */
+export const mapLevel = scene => scene.firstLevel ?? null;
+
+/** The path of the picture of the map. */
+export const mapPicture = scene => (mapLevel(scene) ?? scene).background?.src ?? "";
+
+/** The elevation of the floor of the map, and the one from which on things hang above the tokens. */
+function elevations(scene) {
+  const above = scene.grid.distance * 4, level = mapLevel(scene);
+  if ( !level ) return { floor: 0, ceiling: scene.foregroundElevation || above };
+  const { bottom, top } = level.elevation;
+  const floor = isNumber(bottom) ? bottom : isNumber(top) ? Math.min(top, 0) : 0; // Both can be endless.
+  return { floor, ceiling: isNumber(top) ? top : floor + above };
+}
+
+/** How high a tile is above the floor of the map. */
+export const heightAboveFloor = (tile, scene) => tile.elevation - elevations(scene).floor;
+
 /** Does this tile hang above the tokens? */
-export const isOverhead = (tile, scene) => tile.elevation >= (scene.foregroundElevation || (scene.grid.distance * 4));
+export const isOverhead = (tile, scene) => tile.elevation >= elevations(scene).ceiling;
+
+/** Is this tile on the level of the map? Without any levels of its own it is on all of them. */
+function isOnMapLevel(tile, scene) {
+  const level = mapLevel(scene);
+  return !level || !tile.levels?.size || tile.levels.has(level.id);
+}
+
+/** Does this tile lie on the floor of the map, so that it follows the map's heights if it has none of its own? */
+export const liesOnFloor = (tile, scene) => !isOverhead(tile, scene) && isOnMapLevel(tile, scene);
+
+/**
+ * The box of a tile before it is turned around its middle, in scene pixels. In Foundry v13 a tile's position is the top
+ * left corner of that box. From v14 on it is the tile's anchor, around which it turns as well.
+ * @returns {{x: number, y: number, width: number, height: number}}
+ */
+export function tileBox({ x, y, width, height, rotation, shape }) {
+  if ( !shape ) return { x, y, width, height };
+  const angle = ((rotation || 0) * Math.PI) / 180, cos = Math.cos(angle), sin = Math.sin(angle);
+  const dx = (0.5 - (shape.anchorX ?? 0)) * width, dy = (0.5 - (shape.anchorY ?? 0)) * height;
+  return { x: x + (dx * cos) - (dy * sin) - (width / 2), y: y + (dx * sin) + (dy * cos) - (height / 2), width, height };
+}
 
 /** The saved settings of an area or tile, without the ones its shape has no use for. */
 function tidy(data) {
@@ -198,19 +243,22 @@ export function readPlan(scene, map) {
     size: [round(map.width / size), round(map.height / size)],
     square: distance,
     units,
-    map: fileName(scene.background?.src),
+    map: fileName(mapPicture(scene)),
     ...Object.fromEntries(settings.map(key => [key, saved[key]])),
     areas: savedAreas(saved),
-    tiles: Array.from(scene.tiles, tile => ({
-      tile: tile._id,
-      picture: fileName(tile.texture.src),
-      at: [(tile.x - map.x) / size, (tile.y - map.y) / size, tile.width / size, tile.height / size].map(round),
-      ...(tile.rotation ? { rotation: tile.rotation } : {}),
-      elevation: tile.elevation,
-      overhead: isOverhead(tile, scene),
-      ...(tile.hidden ? { hidden: true } : {}),
-      ...describeTile(tile)
-    }))
+    tiles: Array.from(scene.tiles, tile => {
+      const box = tileBox(tile);
+      return {
+        tile: tile._id,
+        picture: fileName(tile.texture.src),
+        at: [(box.x - map.x) / size, (box.y - map.y) / size, box.width / size, box.height / size].map(round),
+        ...(tile.rotation ? { rotation: tile.rotation } : {}),
+        elevation: tile.elevation,
+        overhead: !liesOnFloor(tile, scene),
+        ...(tile.hidden ? { hidden: true } : {}),
+        ...describeTile(tile)
+      };
+    })
   };
 }
 

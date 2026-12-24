@@ -8,11 +8,13 @@
  * to LegendKeeper), links this checkout in as the grainserver-parallax module, holds the instance's test lock, runs the
  * checks in a headless Chrome on the graphics card as GM user claude2, then stops the server again.
  *
+ * It runs on Foundry v13 and v14: FK_LIVE_HOME says which of the test homes to use.
+ *
  * How far things lean is measured on screenshots: the test pictures have coloured markers, which are looked for on the
  * screen (measure.mjs). If live-test/parallax-art/<map> holds a plan.json and its pictures, that map is tried as well.
  *
  * Env: FK_LIVE_HOME, FOUNDRY_USER (default claude2), HEADED=1, KEEP_UP=1 (leave the server running and the scenes there),
- *      SHOTS (screenshot folder, default <FK_LIVE_HOME>/parallax-shots).
+ *      SHOTS (screenshot folder, default <FK_LIVE_HOME>/parallax-shots), ART (default <FK_LIVE_HOME>/parallax-art).
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -29,7 +31,7 @@ const FK = join(HOME, "repo/tools/live/fk-live.mjs");
 const NAME = process.argv[2] ?? "px2";
 const INST = join(HOME, "instances", NAME);
 const SHOTS = resolve(process.env.SHOTS ?? join(HOME, "parallax-shots"));
-const ART = join(HOME, "parallax-art");
+const ART = resolve(process.env.ART ?? join(HOME, "parallax-art"));
 const USER = process.env.FOUNDRY_USER ?? "claude2";
 const PLAYER = "GSPX Player";
 const MOD = "grainserver-parallax";
@@ -53,7 +55,7 @@ link(MODULE_DIR, join(INST, "Data/modules", MOD));
 const meta = JSON.parse(readFileSync(join(INST, "instance.json"), "utf8"));
 const URL_ = `http://127.0.0.1:${meta.port}`;
 
-// 2. Lock (same format as fk-live, so `fk-live down` and the idle timer respect it).
+// 2. Lock (same format as fk-live, so fk-live and the idle timer respect it).
 const lockFile = join(INST, "test.lock");
 const lockText = () => `parallax live test pid ${process.pid} ${new Date().toISOString()}\n`;
 try { writeFileSync(lockFile, lockText(), { flag: "wx" }); }
@@ -69,10 +71,9 @@ let cleaned = false;
 const cleanUp = () => {
   if ( cleaned ) return; cleaned = true;
   rmSync(lockFile, { force: true });
-  if ( process.env.KEEP_UP ) { console.log("KEEP_UP set: server left running (stop with fk-live down)"); return; }
+  if ( process.env.KEEP_UP ) { console.log(`KEEP_UP set: server left running (stop with fk-live stop ${NAME})`); return; }
   rmSync(DATA, { recursive: true, force: true });
   try { fk("stop", NAME); } catch ( e ) { console.error(e.message); }
-  try { fk("down"); } catch ( e ) { console.error(e.message); }
 };
 process.on("exit", cleanUp);
 process.on("SIGINT", () => process.exit(130));
@@ -109,6 +110,7 @@ const PICTURES = {
   areas: picture("areas", 20, 15, "grey", [["black", "box", 18, 6, 2, 3], ["white", "box", 18.06, 6.06, 1.94, 2.88], ...marks(AREA_MARKS)]),
   floor: picture("floor", 20, 15, "grey"),
   grey: picture("grey", 20, 15, "clear", [["white", "box", 3, 2, 3, 3]], 40),
+  upstairs: picture("upstairs", 20, 15, "clear", [["white", "box", 9, 12, 3, 3], mark("purple", 10.5, 13.5)]),
   storm: picture("storm", 20, 15, "grey", [mark("magenta", 15, 4, 0.6)]),
   // White where the slopes of the cliffs below are, and all round the thin wall.
   cliffs: picture("cliffs", 20, 15, "grey", [["white", "box", 14.9, 5.4, 4.2, 4.2], ["purple", "box", 15.15, 5.65, 3.7, 3.7], ["white", "box", 12.9, 0.9, 0.3, 3.2]]),
@@ -150,9 +152,11 @@ try {
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(`[${phase}] ${e.stack ?? e}`));
     page.on("console", m => { if ( (m.type() === "error") && /grainserver|parallax|gspx|shader|webgl/i.test(m.text()) ) errors.push(`[${phase}] ${m.text()}`); });
+    // Foundry warns when something uses a part of it that is on its way out, with where that was.
+    page.on("console", m => { if ( (m.type() === "warning") && m.text().includes(`modules/${MOD}/`) ) errors.push(`[${phase}] ${m.text()}`); });
     page.enter = async () => {
       await page.goto(`${URL_}/join`);
-      await page.selectOption('select[name="userid"]', { label: user });
+      await page.selectOption('select[name="userid"], select[name="userId"]', { label: user }); // v13, v14
       await page.click('button[name="join"]');
       await page.waitForFunction(() => window.game?.ready === true, null, { timeout: 120000 });
       // Chrome plays no videos until the first click. The mouse stays where nothing in the test scenes reacts to it.
@@ -217,13 +221,29 @@ try {
 
   const makeScene = (name, background, { scene = {}, tiles = [], tokens = [], lights = [], plan } = {}) => page.evaluate(
     async ([MOD, name, src, scene, tiles, tokens, lights, plan]) => {
+      const levels = !!foundry.documents.Level; // Foundry v14 or later
       const made = await Scene.create(foundry.utils.mergeObject({
-        name: `GSPX ${name}`, width: 2000, height: 1500, padding: 0.25, background: { src }, tokenVision: false, thumb: null,
+        name: `GSPX ${name}`, width: 2000, height: 1500, padding: 0.25, tokenVision: false, thumb: null,
+        ...(levels ? { levels: [{ _id: "defaultLevel0000", name: "Map", background: { src } }] } : { background: { src } }),
         grid: { size: 100, distance: 5, units: "ft", alpha: 0 }, environment: { globalLight: { enabled: true } }
       }, scene));
       const { sceneX, sceneY, size } = made.getDimensions();
       const place = ({ at: [x, y, w, h], ...data }) => ({ x: sceneX + (x * size), y: sceneY + (y * size), width: w * size, height: h * size, ...data });
-      await made.createEmbeddedDocuments("Tile", tiles.map(({ src, ...tile }) => ({ texture: { src }, ...place(tile) })));
+      // In v14 a tile sits on its anchor. When a world is brought over from v13, that becomes the corner of most tiles and
+      // the middle of the others, so there are some of both here.
+      const anchored = ({ src, occlusion, ...tile }, i) => {
+        const { x, y, width, height, rotation = 0, ...data } = place(tile);
+        const both = { width, height, rotation, ...data };
+        if ( !levels ) return { texture: { src }, x, y, ...both, ...(occlusion ? { occlusion } : {}) };
+        const anchor = i % 2 ? 0.5 : 0, angle = Math.toRadians(rotation), dx = (anchor - 0.5) * width, dy = (anchor - 0.5) * height;
+        return {
+          texture: { src, anchorX: anchor, anchorY: anchor }, ...both,
+          x: Math.round(x + (width / 2) + (dx * Math.cos(angle)) - (dy * Math.sin(angle))),
+          y: Math.round(y + (height / 2) + (dx * Math.sin(angle)) + (dy * Math.cos(angle))),
+          ...(occlusion ? { occlusion: { modes: [occlusion.mode], alpha: occlusion.alpha } } : {})
+        };
+      };
+      await made.createEmbeddedDocuments("Tile", tiles.map(anchored));
       await made.createEmbeddedDocuments("Token", tokens.map(({ at: [x, y], src, ...token }) => ({ x: sceneX + (x * size), y: sceneY + (y * size), texture: { src }, ...token })));
       await made.createEmbeddedDocuments("AmbientLight", lights.map(({ at: [x, y], ...light }) => ({ x: sceneX + (x * size), y: sceneY + (y * size), ...light })));
       if ( plan ) await game.modules.get(MOD).api.apply(made, plan);
@@ -369,6 +389,41 @@ try {
     await measure("the map tile follows heights measured from its corner, and the backdrop lies far below it", WHOLE, { cyan: [6, 9, 30], magenta: [15, 4, -200] }, { save: "3 backdrop" });
     const corners = await page.evaluate(() => [[0.2, 0.8], [19.8, 0.8], [19.8, 14.2], [0.2, 14.2]].map(([x, y]) => gspxTest.pixel(x, y)));
     check("the backdrop still fills the whole map", corners.every(c => String(c) === String(corners[0])), JSON.stringify(corners));
+  });
+
+  if ( await page.evaluate(() => !!foundry.documents.Level) ) await group("a scene with levels", async () => {
+    const id = await makeScene("Levels", PICTURES.areas, {
+      plan: AREAS,
+      tiles: [{ src: PICTURES.chain, at: [3, 6, 3, 1] }, { src: PICTURES.rug, at: [9, 11, 2, 2], elevation: 20 }]
+    });
+    const upstairs = await page.evaluate(async ([id, src]) => {
+      const scene = game.scenes.get(id), [map] = scene.levels.contents;
+      await map.update({ elevation: { bottom: 0, top: 20 } });
+      // Sorted before the map, so that the map isn't the first level in that sense.
+      const [level] = await scene.createEmbeddedDocuments("Level", [{
+        name: "Upstairs", sort: map.sort - 100, elevation: { bottom: 20, top: 40 }, background: { src }, visibility: { levels: [map.id] }
+      }]);
+      return level.id;
+    }, [id, PICTURES.upstairs]);
+    const go = async level => {
+      await page.evaluate(async ([id, level]) => { const scene = game.scenes.get(id); await scene.view({ level: level ?? scene.firstLevel.id }); }, [id, level]);
+      await page.waitForFunction(level => canvas.ready && (!level || (canvas.level?.id === level)), level, { timeout: 60000 });
+      await page.waitForTimeout(700);
+    };
+    const { yellow, green, red, blue } = AREA_MARKS; // The tiles have the other colours.
+    await go(null);
+    await measure("the map leans on its own level", WHOLE, { yellow, green, red, blue }, { save: "3 levels, the map" });
+    await go(upstairs);
+    await measure("seen from the level above, the map still leans and that level's own picture is flat", WHOLE, { yellow, green, red, blue, purple: [10.5, 13.5, 0] }, { save: "3 levels, upstairs" });
+    const flat = await page.evaluate(() => {
+      const shaderOf = level => canvas.primary.levelTextures.find(m => m.name === `Level.${level.index}.background`)?.shader.constructor.name;
+      return { upstairs: shaderOf(canvas.level), map: shaderOf(canvas.scene.firstLevel) };
+    });
+    check("only the map's own picture has the module's shader", (flat.upstairs === "PrimaryBaseSamplerShader") && (flat.map === "ReliefShader"), JSON.stringify(flat));
+    await go(null);
+    await measure("and back on the map's level", WHOLE, { yellow, green, red, blue });
+    const plan = await page.evaluate(([MOD, id]) => game.modules.get(MOD).api.read(id), [MOD, id]);
+    check("its plan names the picture of the map", (plan.map === "areas.png") && (plan.tiles.map(t => t.overhead).join() === "false,true"), JSON.stringify([plan.map, plan.tiles]));
   });
 
   await group("a height picture", async () => {

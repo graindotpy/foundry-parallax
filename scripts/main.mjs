@@ -124,13 +124,19 @@ Hooks.on("canvasTearDown", clearScene);
 Hooks.on("refreshTile", shapeTile);
 
 Hooks.on("updateTile", (tile, changes) => {
-  if ( !("flags" in changes) || !tile.object ) return;
+  if ( !(("flags" in changes) || ("levels" in changes)) || !tile.object ) return;
   shapeTile(tile.object);
   drawLabels();
 });
 
 Hooks.on("updateScene", (scene, changes) => {
   if ( !("flags" in changes) || !scene.isView ) return;
+  shapeScene();
+  drawLabels();
+});
+
+Hooks.on("updateLevel", level => {
+  if ( !level.parent?.isView ) return;
   shapeScene();
   drawLabels();
 });

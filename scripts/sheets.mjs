@@ -5,7 +5,7 @@
  * them along with everything else. Changes show on the canvas at once, and go away again if the window is closed
  * without saving.
  */
-import { AREA_SHAPES, MOD, TILE_SHAPES, isOverhead, writePlan } from "./plan.mjs";
+import { AREA_SHAPES, MOD, TILE_SHAPES, heightAboveFloor, isOverhead, writePlan } from "./plan.mjs";
 import { shapeTile, tryScene } from "./pieces.mjs";
 
 const TAB = "parallax";
@@ -60,13 +60,13 @@ function makeTileFields() {
 
 /** Add the tab to a tile's settings. */
 export function onRenderTileConfig(app, root) {
-  const tile = app.document;
+  const tile = app._preview ?? app.document; // From Foundry v14 on, unsaved changes are made to a copy.
   const saved = tile.flags[MOD] ?? {};
   const { distance, units } = tile.parent.grid;
   tileFields ??= makeTileFields();
 
   // Something that is already above the ground starts out at that height, anything else at two squares.
-  const start = { shape: "auto", height: isOverhead(tile, tile.parent) ? tile.elevation : 2 * distance, base: 0, slope: null, direction: 0 };
+  const start = { shape: "auto", height: isOverhead(tile, tile.parent) ? heightAboveFloor(tile, tile.parent) : 2 * distance, base: 0, slope: null, direction: 0 };
   const measure = { height: units, base: units, slope: say("Squares") };
   const groups = Object.fromEntries(Object.entries(tileFields).map(([key, field]) => [key, field.toFormGroup(
     { localize: true, units: measure[key], rootId: app.id }, { value: saved[key] ?? start[key], localize: true }
@@ -85,7 +85,7 @@ export function onRenderTileConfig(app, root) {
   };
   select.addEventListener("change", showUsed);
   showUsed();
-  if ( tile.object ) shapeTile(tile.object);
+  if ( app.document.object ) shapeTile(app.document.object);
 }
 
 /** Take back what was tried out and not saved. */

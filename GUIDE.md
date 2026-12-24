@@ -55,6 +55,10 @@ A tile that lies on the floor follows the heights of the map by itself. For anyt
 
 While a tile is selected it is drawn flat, so it lines up with its frame and is easy to place.
 
+### Scenes with several levels
+
+In Foundry version 14 a scene can have several levels. The heights belong to the level that the scene started with, so they are for the ground floor of most maps. You still see that map lean when you look down on it from a higher level. The pictures of the other levels stay flat, but a tile there can have a shape and a height of its own.
+
 ## Settings
 
 Found under **Game Settings > Configure Settings > [Grainserver] Parallax**.
