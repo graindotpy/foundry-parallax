@@ -328,6 +328,33 @@ function lineDistances(lines, cols, rows, cells) {
   return away;
 }
 
+/**
+ * Which cells of a raised part are a wall, or a pillar with walls around it? What goes further than WALL_REACH from the
+ * walls that block sight is not, and neither is what lies around that: the rim and the corners of a platform are floor
+ * like the rest of it. A stretch of a long wall that nothing blocks sight along doesn't change the rest of that wall.
+ * @param {Float32Array} depth     From depthInside
+ * @param {number} w
+ * @param {number} h
+ * @param {(x: number, y: number) => number} away    How far a cell is from the nearest wall that blocks sight, in squares
+ * @param {{cellWidth: number, cellHeight: number}} cell
+ * @returns {Uint8Array|null}      Null if there are none
+ */
+function wallCells(depth, w, h, away, cell) {
+  const near = new Uint8Array(w * h).fill(1);
+  let nearest = Infinity, floor = false;
+  for ( let k = 0; k < near.length; k++ ) {
+    if ( depth[k] < 0 ) continue;
+    const far = away(k % w, Math.floor(k / w));
+    nearest = Math.min(nearest, far);
+    if ( far > WALL_REACH ) { near[k] = 0; floor = true; }
+  }
+  if ( nearest > TOUCHES ) return null;
+  if ( !floor ) return near;
+  const open = { left: true, top: true, right: true, bottom: true };
+  const cells = Uint8Array.from(edgeDistance(near, w, h, { ...cell, open }), d => (d > 2 * WALL_REACH ? 1 : 0));
+  return cells.some((is, k) => is && (depth[k] >= 0)) ? cells : null;
+}
+
 /** The height of a cell on a sheet from mapHeights, of which the values start at i. */
 const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
 
@@ -385,18 +412,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
       // The heights of a step's back and front, which don't depend on the steps below it.
       const step = (shape === "stairs") ? { back: (base ?? 0) + ((climb * (n + 1)) / parts.length), rise: height - (base ?? 0) - climb } : null;
 
-      // Is it a wall, or a pillar with walls around it?
-      let isWall = !!away && (shape === "level") && (height > 0);
-      if ( isWall ) {
-        let nearest = Infinity, furthest = 0;
-        for ( let k = 0; k < depth.length; k++ ) {
-          if ( depth[k] < 0 ) continue;
-          const far = away[((top + Math.floor(k / w)) * cols) + left + (k % w)];
-          nearest = Math.min(nearest, far); furthest = Math.max(furthest, far);
-        }
-        isWall = (nearest <= TOUCHES) && (furthest <= WALL_REACH);
-        walled ||= isWall;
-      }
+      const wall = (away && (shape === "level") && (height > 0)) ? wallCells(depth, w, h, (x, y) => away[((top + y) * cols) + left + x], cell) : null;
+      walled ||= !!wall;
 
       const rooted = (shape === "rooted") && (base === undefined);
       for ( let y = 0, k = 0; y < h; y++ ) {
@@ -418,7 +435,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           sheet[i] = (beside || (deep >= 0)) ? own : under;
           sheet[i + 1] = (beside || (deep < 0)) ? outside : own;
           sheet[i + 2] = deep;
-          if ( beside || (deep >= 0) ) sheet[i + 3] = isWall ? away[i / 4] + PAST_WALL : 0;
+          if ( beside || (deep >= 0) ) sheet[i + 3] = wall?.[k] ? away[i / 4] + PAST_WALL : 0;
         }
       }
     }

@@ -713,6 +713,12 @@ try {
     await see();
     seen = await bright("9 walls, a light next door");
     check("a light next door doesn't show on them", Math.max(seen.left, seen.top, seen.between) < 110, JSON.stringify(seen));
+    // From here the wall between the rooms leans over the lit floor next door, or away from it.
+    for ( const view of [[5, 7.5, 20], [16, 7.5, 20]] ) {
+      await look(view, { save: `9 walls, a light next door, from ${view[0]}` });
+      const tops = await page.evaluate(() => [5, 6, 8].flatMap(y => [11.95, 12, 12.05].map(x => Math.max(...gspxTest.pixel(x, y, 30)))));
+      check(`nor when the view is at ${view[0]}`, Math.max(...tops) < 110, tops.join());
+    }
     await show(areas);
     check("and the next scene is left alone", (await added()) === "0,0,0", await added());
   });

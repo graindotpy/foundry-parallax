@@ -77,11 +77,13 @@ const filterFragment = seenOnly => `precision highp float;
     gl_FragColor = texture2D(uSampler, vTextureCoord);
     vec4 guide = texture2D(guideTexture, vScreenCoord);
     if ( guide.a < 0.5 ) return;
+    ${seenOnly ? "bool found = false;    // What is here already is the light on the floor behind the wall." : ""}
     for ( int i = 0; i < 16; i++ ) {
       float turn = 0.3927 * float(i), away = guide.b * (mod(float(i), 2.0) < 0.5 ? 1.0 : 0.6);
       vec2 off = guide.rg + (away * vec2(cos(turn), sin(turn)));
       ${seenOnly ? "if ( hasVision && (texture2D(visionTexture, vScreenCoord + (off / screenDimensions)).r < 0.05) ) continue;" : ""}
-      gl_FragColor = max(gl_FragColor, texture2D(uSampler, clamp(vTextureCoord + (off * inputSize.zw), inputClamp.xy, inputClamp.zw)));
+      vec4 there = texture2D(uSampler, clamp(vTextureCoord + (off * inputSize.zw), inputClamp.xy, inputClamp.zw));
+      ${seenOnly ? "gl_FragColor = found ? max(gl_FragColor, there) : there; found = true;" : "gl_FragColor = max(gl_FragColor, there);"}
     }
   }`;
 
@@ -130,20 +132,30 @@ function targets() {
 
 /**
  * Make the filter for a container.
- * @param {boolean} seenOnly
+ * @param {object} use
+ * @param {boolean} [use.seenOnly]     Is it for light, of which only what can be seen counts?
+ * @param {boolean} [use.keepsSeen]    Is it for the vision mask, of which the light needs a copy?
  * @param {PIXI.RenderTexture} guideTexture
+ * @param {PIXI.RenderTexture} seen    What can be seen, before the tops of walls are added to it. The filter for the
+ *   vision mask fills it in and those for the light read it: with the tops in it, a lamp next door would show on them.
  * @param {PIXI.Filter} [beside]    A filter that the container has already. All of them share one texture, as fine as the coarsest wants.
  */
-function makeFilter(seenOnly, guideTexture, beside) {
+function makeFilter({ seenOnly = false, keepsSeen = false }, guideTexture, seen, beside) {
   const filter = new PIXI.Filter(FILTER_VERTEX, filterFragment(seenOnly), {
-    guideTexture, screenDimensions: [1, 1], ...(seenOnly ? { visionTexture: canvas.masks.vision.renderTexture, hasVision: false } : {})
+    guideTexture, screenDimensions: [1, 1], ...(seenOnly ? { visionTexture: seen, hasVision: false } : {})
   });
   if ( beside ) {
     for ( const key of ["resolution", "multisample", "autoFit"] ) filter[key] = beside[key];
   }
+  const copy = keepsSeen ? new PIXI.Filter() : null;
   filter.apply = function(manager, input, output, clear) {
     this.uniforms.screenDimensions = canvas.screenDimensions;
     if ( seenOnly ) this.uniforms.hasVision = canvas.visibility.visible;
+    if ( copy ) {
+      const { width, height } = canvas.app.renderer.screen;
+      if ( (seen.width !== width) || (seen.height !== height) ) seen.resize(width, height);
+      manager.applyFilter(copy, input, seen, PIXI.CLEAR_MODES.CLEAR);
+    }
     manager.applyFilter(this, input, output, clear);
   };
   return filter;
@@ -179,21 +191,23 @@ export function shapeSight(field, currentView) {
     return JSON.stringify(values);
   };
 
+  const { width, height } = canvas.app.renderer.screen;
+  const seen = PIXI.RenderTexture.create({ width, height, resolution: guide.renderTexture.resolution, scaleMode: PIXI.SCALE_MODES.NEAREST });
   const added = targets().map(({ container, last, seenOnly }) => {
-    const others = container.filters ?? [], filter = makeFilter(!!seenOnly, guide.renderTexture, others[0]);
+    const others = container.filters ?? [], filter = makeFilter({ seenOnly, keepsSeen: last }, guide.renderTexture, seen, others[0]);
     container.filters = last ? [...others, filter] : [filter, ...others];
     const area = container.filterArea;
     container.filterArea ??= canvas.app.renderer.screen;
     return { container, filter, area };
   });
-  active = { field, guide, added };
+  active = { field, guide, seen, added };
   canvas.masks.vision.renderDirty = true;
 }
 
 /** Go back to how Foundry does it. */
 export function clearSight() {
   if ( !active ) return;
-  const { guide, added } = active;
+  const { guide, seen, added } = active;
   active = null;
   for ( const { container, filter, area } of added ) {
     if ( container.destroyed ) continue;
@@ -201,5 +215,6 @@ export function clearSight() {
     container.filterArea = area;
   }
   if ( !guide.destroyed ) guide.destroy({ children: true });
+  seen.destroy(true);
   if ( canvas.masks?.vision ) canvas.masks.vision.renderDirty = true;
 }
