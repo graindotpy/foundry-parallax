@@ -83,9 +83,14 @@ pictures.
   the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
   toothed rim or a row of studs outside it: they stay on the ground as the foot. If a side comes out in the wrong colour,
   such as that of the windows in a rim, move the outline a tenth of a square.
-- Players can't see past a wall that blocks sight. When such a wall runs along the edge of a raised thing, its sides are
-  behind it and only a Gamemaster sees them. A drawing lies flat on top of the map, so one that covers a raised thing
-  covers its sides for everybody.
+- **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Leave
+  doors, and the wall right around them, on the ground. A raised part that comes within 0.1 squares of a wall that blocks
+  sight, and never goes further than a square from one, counts as a wall: players see it, and light falls on it, as on the
+  floor right beside it. A bigger raised thing with such a wall along its edge shows its sides only to a Gamemaster.
+- **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
+  floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
+  them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.
+- A drawing lies flat on top of the map, so one that covers a raised thing covers its sides for everybody.
 
 ## The plan
 
@@ -121,12 +126,14 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | For an area | |
 | --- | --- |
 | `name` | Its own name, which is how a later plan finds it again. |
-| `shape` | `level` (if left out): all of it at one height, with sheer sides. `rooted`: its outline stays on the ground and it rises, or sinks, to its middle. `leaning`: one end is on the ground and it rises evenly to the other end. |
-| `height` | The height of its highest (or deepest) part. |
-| `outline`, `circle`, `box` | Where it is: points `[across, down]`, or `[across, down, radius]`, or `[across, down, width, height]`. Each can also be a list of several, and an outline inside another one is a hole. |
-| `base` | `rooted` and `leaning`: the height of its foot. If left out, it stands on whatever lies underneath. |
+| `shape` | `level` (if left out): all of it at one height, with sheer sides. `rooted`: its outline stays on the ground and it rises, or sinks, to its middle. `leaning`: one end is on the ground and it rises evenly to the other end. `stairs`: a flight of steps, each with a raised front and its back on the ground. |
+| `height` | The height of its highest (or deepest) part. For `stairs`, the front of the highest step. |
+| `outline`, `circle`, `box` | Where it is: points `[across, down]`, or `[across, down, radius]`, or `[across, down, width, height]`. Each can also be a list of several, and an outline inside another one is a hole. For `stairs` they are the steps, from the lowest up; one may go on under the next. |
+| `base` | `rooted`, `leaning` and `stairs`: the height of its foot. If left out, it stands on whatever lies underneath (`stairs`: on the floor). |
 | `slope` | `rooted`: how many squares in from its outline it reaches its full height. If left out, it rises all the way to the middle. |
-| `direction` | `leaning`: which way its raised end points. 0 is the top of the map, 90 the right side. |
+| `direction` | `leaning`: which way its raised end points. `stairs`: which way they go up. 0 is the top of the map, 90 the right side. |
+| `steps` | `stairs`: how many steps to cut one outline into. |
+| `climb` | `stairs`: how much higher the floor at the top is than that at the foot. 0 if left out. |
 | `remove` | `true` takes the area away. |
 
 | For a tile | |
@@ -202,6 +209,11 @@ else the size has to come from the picture. Positions match a picture of the who
   much darker than the others are left out, because they are the line drawn around the thing. A side gets darker towards
   its foot, and is a little lighter where it faces the top left of the map. A slope keeps the picture's own colours,
   however steep it is.
+- Foundry hides what lies past a wall that blocks sight, and such a wall is mostly drawn along the middle of a painted
+  one. So `scripts/sight.mjs` draws a guide the size of the screen, which says for each pixel with a raised wall on it
+  where that bit of wall is on the ground. Filters on the vision mask, the explored fog and the light use it to give such
+  a pixel the brightest of what is around that spot. Light only counts where it can be seen, so that a lamp next door
+  doesn't show. What tokens can see and the saved fog don't change. A scene without raised walls has no guide or filters.
 - Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
   smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,

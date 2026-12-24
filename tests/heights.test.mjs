@@ -168,6 +168,27 @@ test("a curved step is as high all along its front", () => {
   }
 });
 
+test("a raised wall along one that blocks sight is known, with how far around it to look for the floor", () => {
+  const wall = { height: 20, box: [4.9, 1, 0.2, 6] }, line = [[5, 1, 5, 7]];
+  const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
+  const field = heightsOf([wall], 10, 10, { walls: line });
+  assert.equal(field.walled, true);
+  near(reachAt(field, 5, 4), 0.2, 0.04, "in the middle"); near(reachAt(field, 5.08, 4), 0.28, 0.04, "at its edge");
+  assert.deepEqual([reachAt(field, 5.5, 4), reachAt(field, 2, 4)], [0, 0]);
+  const kinds = {
+    "no walls": [[wall], []], "a wall far off": [[wall], [[8, 1, 8, 7]]], "a floor with a wall along it": [[{ height: 5, box: [5, 1, 4, 6] }], line],
+    "a pit": [[{ height: -20, box: [4.9, 1, 0.2, 6] }], line], "a slope": [[{ ...wall, shape: "rooted" }], line]
+  };
+  for ( const [kind, [areas, walls]] of Object.entries(kinds) ) assert.equal(heightsOf(areas, 10, 10, { walls }).walled, false, kind);
+});
+
+test("what lies on top of a raised wall is no wall, and walls go by the place of the map", () => {
+  const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
+  const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
+  near(reachAt(field, 5, 2), 0.2, 0.04);
+  assert.equal(reachAt(field, 5, 4), 0);
+});
+
 test("positions can be measured from somewhere else, and a sheet of heights can lie underneath", () => {
   const moved = heightsOf([{ height: 10, box: [0, 0, 2, 2] }], 10, 10, { origin: [6, 3] });
   assert.deepEqual([moved.at(1, 1), moved.at(7, 4)], [0, 10]);

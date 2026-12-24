@@ -7,6 +7,7 @@
 import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
 import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { makeReliefShader } from "./shader.mjs";
+import { clearSight, shapeSight } from "./sight.mjs";
 import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
@@ -70,6 +71,7 @@ export function shapeScene() {
   }
   // These include the copies that are drawn while a tile is dragged or its settings are open.
   for ( const { object: tile } of canvas.primary.tiles.values() ) shapeTile(tile);
+  shapeSight(field, currentView);
 }
 
 /** Give a tile the heights in its settings. */
@@ -81,6 +83,7 @@ export function shapeTile(tile) {
 export function clearScene() {
   trial = null;
   for ( const mesh of [...reliefs.keys()] ) flatten(mesh);
+  clearSight();
   clearField();
 }
 
@@ -177,7 +180,8 @@ function makeField() {
   const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
   const across = sceneWidth / size, down = sceneHeight / size;
   const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));
-  const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength,
+  const walls = sightWalls();
+  const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength, walls,
     picture ? [settings.picture, settings.white, settings.black] : null]);
   if ( field?.source === source ) return;
   clearField();
@@ -185,7 +189,7 @@ function makeField() {
 
   const { areas, origin, white, black } = settings;
   const ground = picture ? (cols, rows) => pictureHeights(picture, cols, rows, black, white) : undefined;
-  const map = mapHeights({ across, down, areas, origin, ground });
+  const map = mapHeights({ across, down, areas, origin, ground, walls });
   if ( !map.low && !map.high ) return;
   const near = nearbyHeights(map, (LEAN * strength) / distance);
   field = {
@@ -194,6 +198,13 @@ function makeField() {
     heights: numbersTexture(map.sheet, map.cols, map.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR),
     nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
   };
+}
+
+/** The walls that block sight, in squares from the map's top left corner. Doors count too, whether they are open or not. */
+function sightWalls() {
+  const { sceneX, sceneY, size } = canvas.dimensions;
+  return canvas.scene.walls.filter(wall => wall.sight !== CONST.WALL_SENSE_TYPES.NONE)
+    .map(({ c }) => c.map((value, i) => (value - (i % 2 ? sceneY : sceneX)) / size));
 }
 
 function clearField() {
@@ -264,12 +275,12 @@ function makeHeights(mesh, relief, { shape, slope, direction }, corners) {
 /*  Drawing                                     */
 /* -------------------------------------------- */
 
-/** The view on the canvas. */
+/** The view on the canvas, for a picture or for the map as a whole. */
 function currentView(mesh) {
   const { position, scale } = canvas.stage;
   const [width, height] = canvas.screenDimensions;
   const { size, distance } = canvas.dimensions;
-  const still = flat || isHeld(mesh);
+  const still = flat || (mesh && isHeld(mesh));
   return { x: position.x, y: position.y, width, height, unit: (size / distance) * scale.x, strength: still ? 0 : strength };
 }
 

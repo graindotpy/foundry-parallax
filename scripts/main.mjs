@@ -135,6 +135,12 @@ Hooks.on("updateScene", (scene, changes) => {
   drawLabels();
 });
 
+// Raised walls look at the scene's walls to tell where they are seen from. Pasting can make many at once.
+const wallsChanged = foundry.utils.debounce(shapeScene, 100);
+for ( const change of ["create", "update", "delete"] ) {
+  Hooks.on(`${change}Wall`, wall => { if ( wall.parent?.isView ) wallsChanged(); });
+}
+
 Hooks.on("updateLevel", level => {
   if ( !level.parent?.isView ) return;
   shapeScene();

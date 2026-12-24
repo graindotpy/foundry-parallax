@@ -33,8 +33,8 @@ export const VERTEX = `
   }
 `;
 
-export const FRAGMENT = `
-  ${SHARED}
+/** Finds what is seen at a pixel: look(). */
+export const LOOK = `
   uniform highp sampler2D reliefHeights;   // the height of every spot, or what mapHeights in heights.mjs describes
   uniform highp sampler2D reliefNear;      // the lowest and highest height around it
   uniform highp vec2 reliefSheet[3];   // where the picture is in those two, as for reliefArt
@@ -163,6 +163,11 @@ export const FRAGMENT = `
     }
     return seen;
   }
+`;
+
+export const FRAGMENT = `
+  ${SHARED}
+  ${LOOK}
 
   /** The colour of the picture at a spot. */
   vec4 artAt(highp vec2 at, highp vec2 artDx, highp vec2 artDy) {
