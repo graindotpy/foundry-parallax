@@ -71,7 +71,7 @@ let cleaned = false;
 const cleanUp = () => {
   if ( cleaned ) return; cleaned = true;
   rmSync(lockFile, { force: true });
-  if ( process.env.KEEP_UP ) { console.log("KEEP_UP set: server left running (stop with fk-live stop ${NAME})"); return; }
+  if ( process.env.KEEP_UP ) { console.log(`KEEP_UP set: server left running (stop with fk-live stop ${NAME})`); return; }
   rmSync(DATA, { recursive: true, force: true });
   try { fk("stop", NAME); } catch ( e ) { console.error(e.message); }
 };
