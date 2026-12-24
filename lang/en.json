@@ -12,7 +12,8 @@
       "flat": "Flat",
       "level": "Level",
       "rooted": "Rooted",
-      "leaning": "Leaning"
+      "leaning": "Leaning",
+      "stairs": "Stairs"
     },
     "Tile": {
       "Shape": { "Label": "Shape", "Hint": "Automatic: a tile on the floor follows the raised and lowered parts of the map, and an overhead tile stays flat. Flat: it never moves. Level: all of it is at one height, like a roof or a hanging chain. Rooted: its outline stays on the ground and it rises to its middle, like a rock. Leaning: one end is on the ground and it rises to the other end." },

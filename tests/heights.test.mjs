@@ -140,6 +140,34 @@ test("steps go up evenly, and an area at the map's edge carries on past it", () 
   near(slope.at(2, 5), 50, 1.5, "half way");
 });
 
+test("each step of a flight of stairs stands up at its front, and both ends of the flight lie on the ground", () => {
+  const { at, low, high } = heightsOf([{ shape: "stairs", height: 5, steps: 4, box: [2, 2, 3, 4] }]);
+  for ( const front of [6, 5, 4, 3] ) {
+    near(at(3.5, front - 0.03), 5, 0.4, `the front of the step at ${front}`);
+    near(at(3.5, front - 0.5), 2.5, 0.2, `the middle of the step at ${front}`);
+    near(at(3.5, front - 0.97), 0, 0.4, `the back of the step at ${front}`);
+  }
+  assert.deepEqual([at(3.5, 6.02), at(3.5, 1.98), at(1.98, 3.95), low], [0, 0, 0, 0]);
+  near(high, 5, 0.2);
+  const turned = heightsOf([{ shape: "stairs", height: 5, steps: 4, direction: 90, box: [2, 2, 4, 3] }]);
+  near(turned.at(3.03, 3), 5, 0.4); near(turned.at(2.97, 3), 0, 0.4);
+});
+
+test("stairs can climb, stand on something, and have steps of their own", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 28, base: 10, climb: 15, direction: 90, box: [[2, 2, 1, 3], [3, 2, 2, 3], [5, 2, 1, 3]] }]);
+  near(at(2.97, 3), 15, 0.3); near(at(3.03, 3), 23, 0.3); near(at(4, 3), 21.5, 0.2); near(at(5.97, 3), 25, 0.3);
+  assert.equal(at(6.03, 3), 0);
+});
+
+test("a curved step is as high all along its front", () => {
+  // Rings that go on under each other, as they come out of a drawing program.
+  const { at } = heightsOf([{ shape: "stairs", height: 5, circle: [[5, 5, 4], [5, 5, 3], [5, 5, 2]] }]);
+  for ( const angle of [50, 70, 90, 110, 130] ) {
+    const spot = r => [5 + (r * Math.cos((angle * Math.PI) / 180)), 5 + (r * Math.sin((angle * Math.PI) / 180))];
+    near(at(...spot(3.96)), 5, 0.5, `front at ${angle}`); near(at(...spot(3.04)), 0, 0.5, `back at ${angle}`); near(at(...spot(2.96)), 5, 0.5, `next at ${angle}`);
+  }
+});
+
 test("positions can be measured from somewhere else, and a sheet of heights can lie underneath", () => {
   const moved = heightsOf([{ height: 10, box: [0, 0, 2, 2] }], 10, 10, { origin: [6, 3] });
   assert.deepEqual([moved.at(1, 1), moved.at(7, 4)], [0, 10]);

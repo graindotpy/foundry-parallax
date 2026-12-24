@@ -17,23 +17,32 @@ export const MOD = "grainserver-parallax";
  * - level: all of it is at one height
  * - rooted: its outline stays on the ground and it rises (or sinks) towards its middle
  * - leaning: one end is on the ground and it rises evenly to the other end
+ * - stairs: a flight of steps. The front of each step stands up and its back lies on the ground, so a flight can join two
+ *   floors that are both flat. With a climb, each step is also a little higher than the one before.
  */
-export const AREA_SHAPES = Object.freeze(["level", "rooted", "leaning"]);
+export const AREA_SHAPES = Object.freeze(["level", "rooted", "leaning", "stairs"]);
+
+/** The shapes that a tile can have as well. */
+const STANDING_SHAPES = Object.freeze(["level", "rooted", "leaning"]);
 
 /**
  * How a tile stands up: the same shapes, or
  * - auto: a tile lying on the floor follows the heights of the map under it, and an overhead tile is flat
  * - flat: it never moves
  */
-export const TILE_SHAPES = Object.freeze(["auto", "flat", ...AREA_SHAPES]);
+export const TILE_SHAPES = Object.freeze(["auto", "flat", ...STANDING_SHAPES]);
 
 /** The settings that some shapes have on top of a height. */
-const EXTRAS = Object.freeze({ level: [], rooted: ["base", "slope"], leaning: ["base", "direction"] });
-const NUMBERS = Object.freeze(["height", "base", "slope", "direction"]);
+const EXTRAS = Object.freeze({ level: [], rooted: ["base", "slope"], leaning: ["base", "direction"], stairs: ["base", "direction", "steps", "climb"] });
+const TILE_NUMBERS = Object.freeze(["height", "base", "slope", "direction"]);
+const NUMBERS = Object.freeze([...TILE_NUMBERS, "steps", "climb"]);
+
+/** The most steps that an outline can be cut into. */
+const MOST_STEPS = 100;
 const OUTLINES = Object.freeze(["outline", "circle", "box"]);
 
 const AREA_KEYS = Object.freeze(["name", "shape", ...NUMBERS, ...OUTLINES, "remove"]);
-const TILE_KEYS = Object.freeze(["tile", "shape", ...NUMBERS]);
+const TILE_KEYS = Object.freeze(["tile", "shape", ...TILE_NUMBERS]);
 const SCENE_KEYS = Object.freeze(["areas", "tiles", "origin", "backdrop", "picture", "white", "black"]);
 
 /** What readPlan adds for the reader. It is ignored when the plan is sent back. */
@@ -69,6 +78,24 @@ function circleRing([x, y, radius]) {
 
 const boxRing = ([x, y, width, height]) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
 
+/** The part of a ring from this far along a direction on. */
+function ringBeyond(ring, [dx, dy], from) {
+  const along = ([x, y]) => (x * dx) + (y * dy) - from;
+  return ring.flatMap((point, i) => {
+    const next = ring[(i + 1) % ring.length], a = along(point), b = along(next);
+    const crossing = ((a < 0) !== (b < 0)) ? [[0, 1].map(axis => point[axis] + ((next[axis] - point[axis]) * (a / (a - b))))] : [];
+    return [...(a < 0 ? [] : [point]), ...crossing];
+  });
+}
+
+/** The rings of a flight's steps, from the lowest step up. Each ring can go on under the steps above it. */
+function stepRings(rings, { steps = 1, direction = 0 }) {
+  if ( (rings.length > 1) || (steps === 1) ) return rings;
+  const angle = (direction * Math.PI) / 180, up = [Math.sin(angle), -Math.cos(angle)];
+  const along = rings[0].map(([x, y]) => (x * up[0]) + (y * up[1])), foot = Math.min(...along), length = Math.max(...along) - foot;
+  return Array.from({ length: steps }, (_, i) => i ? ringBeyond(rings[0], up, foot + ((length * i) / steps)) : rings[0]);
+}
+
 /* -------------------------------------------- */
 /*  Reading saved settings                      */
 /* -------------------------------------------- */
@@ -81,6 +108,7 @@ function readShape(data) {
     const value = (data[key] === null) || (data[key] === "") ? NaN : Number(data[key]);
     if ( !Number.isFinite(value) ) continue;
     if ( key === "direction" ) settings.direction = ((value % 360) + 360) % 360;
+    else if ( key === "steps" ) settings.steps = Math.min(MOST_STEPS, Math.max(1, Math.round(value)));
     else if ( (key !== "slope") || (value > 0) ) settings[key] = value;
   }
   return settings;
@@ -89,18 +117,18 @@ function readShape(data) {
 /**
  * Get a saved area ready to draw.
  * @param {object} data
- * @returns {{name: string, shape: string, height: number, base?: number, slope?: number, direction?: number,
- *   parts: [number, number][][][]}|null}    Null when there is nothing to draw. Each part is a ring and the holes in it.
+ * @returns {{name: string, shape: string, height: number, base?: number, slope?: number, direction?: number, climb?: number,
+ *   parts: [number, number][][][]}|null}    Null when there is nothing to draw. Each part is a ring and the holes in it, or
+ *   for stairs one step, from the lowest one up.
  */
 export function readArea(data) {
   const shape = data?.shape || "level";
   if ( !AREA_SHAPES.includes(shape) ) return null;
-  const parts = [
-    ...splitParts(many(data?.outline, isRing) ?? []),
-    ...(many(data?.circle, isCircle) ?? []).map(circle => [circleRing(circle)]),
-    ...(many(data?.box, isBox) ?? []).map(box => [boxRing(box)])
-  ];
-  return parts.length ? { name: data.name, ...readShape({ ...data, shape }), parts } : null;
+  const settings = readShape({ ...data, shape }), outlines = many(data?.outline, isRing) ?? [];
+  const others = [...(many(data?.circle, isCircle) ?? []).map(circleRing), ...(many(data?.box, isBox) ?? []).map(boxRing)];
+  const parts = (shape === "stairs") ? stepRings([...outlines, ...others], settings).map(ring => [ring])
+    : [...splitParts(outlines), ...others.map(ring => [ring])];
+  return parts.length ? { name: data.name, ...settings, parts } : null;
 }
 
 /**
@@ -112,7 +140,7 @@ export function readArea(data) {
 export function readTile(data, overhead = false) {
   const shape = data?.shape || "auto";
   if ( shape === "auto" ) return overhead ? null : { shape };
-  if ( !AREA_SHAPES.includes(shape) ) return null;
+  if ( !STANDING_SHAPES.includes(shape) ) return null;
   const settings = readShape(data);
   return settings.height || settings.base ? settings : null;
 }
@@ -224,7 +252,7 @@ const savedAreas = saved => (Array.isArray(saved.areas) ? saved.areas : []).filt
 
 function describeTile(tile) {
   const shape = tile.flags?.[MOD]?.shape || "auto";
-  return AREA_SHAPES.includes(shape) ? tidy(tile.flags[MOD]) : { shape };
+  return STANDING_SHAPES.includes(shape) ? tidy(tile.flags[MOD]) : { shape };
 }
 
 /**
@@ -403,14 +431,14 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
       const next = { ...planned.get(tile), ...settings };
       planned.set(tile, next);
       checkShape(settings, next.shape, TILE_SHAPES, wanted, problem);
-      if ( AREA_SHAPES.includes(next.shape) && !isNumber(next.height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
+      if ( STANDING_SHAPES.includes(next.shape) && !isNumber(next.height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
     }
   }
   if ( problems.length ) throw new PlanError(problems);
-  const none = Object.fromEntries(NUMBERS.map(key => [key, null]));
+  const none = Object.fromEntries(TILE_NUMBERS.map(key => [key, null]));
   const updates = [];
   for ( const [tile, next] of planned ) {
-    const now = AREA_SHAPES.includes(next.shape) ? tidy(next) : { shape: next.shape };
+    const now = STANDING_SHAPES.includes(next.shape) ? tidy(next) : { shape: next.shape };
     if ( JSON.stringify(describeTile(tile)) === JSON.stringify(now) ) continue;
     updates.push({ _id: tile._id, flags: { [MOD]: { ...none, ...now } } });
     report.tiles.push(fileName(tile.texture.src));
@@ -422,7 +450,8 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     const x = ((token.x - map.x) / scene.grid.size) + (token.width / 2) - origin[0];
     const y = ((token.y - map.y) / scene.grid.size) + (token.height / 2) - origin[1];
     const under = shapes.filter(area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1)).at(-1);
-    if ( Math.abs(under?.height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
+    const height = (under?.shape === "stairs") ? (under.base ?? 0) + (under.climb ?? 0) : under?.height;
+    if ( Math.abs(height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
   }
 
   return { flags, tiles: updates, report };
