@@ -122,6 +122,10 @@ const PICTURES = {
   flag: picture("flag", 1, 1, "clear", [mark("green", 0.5, 0.5)]),
   spire: picture("spire", 4, 1, "clear", [["white", "box", 0.25, 0.1, 3.5, 0.8], mark("red", 3.5, 0.5), mark("blue", 0.5, 0.5)]),
   roof: picture("roof", 3, 3, "purple"),
+  // A block that is painted on the map, a crate that looks the same but for its mark, and two lamps.
+  standing: picture("standing", 20, 15, "grey", [["black", "box", 16, 3, 2, 3], ["purple", "box", 16.06, 3.06, 1.88, 2.88]]),
+  crate: picture("crate", 4, 5, "clear", [["black", "box", 1, 1, 2, 3], ["purple", "box", 1.06, 1.06, 1.88, 2.88], mark("yellow", 2, 2.5)]),
+  ...Object.fromEntries(["magenta", "cyan"].map(colour => [`${colour}Lamp`, picture(`lamp-${colour}`, 1, 1, "clear", [["white", "box", 0, 0.2, 1, 0.6], mark(colour, 0.5, 0.5)])])),
   // Two rooms with a wall round them, two steps in the corner, and nothing else.
   rooms: picture("rooms", 20, 15, "white", [["cyan", "box", 2.85, 2.85, 14.3, 9.3], ["white", "box", 3.15, 3.15, 8.7, 8.7], ["white", "box", 12.15, 3.15, 4.7, 8.7]]),
   dusk: picture("dusk", 20, 15, "grey", [["cyan", "box", 2.85, 2.85, 14.3, 9.3], ["grey", "box", 3.15, 3.15, 8.7, 8.7], ["grey", "box", 12.15, 3.15, 4.7, 8.7]]),
@@ -316,6 +320,11 @@ try {
     check("the side of a very thin wall isn't see-through", Math.abs(wall - 191) < 15, String(wall));
   });
 
+  /** Do something with the tile on screen that has this picture. */
+  const tile = (file, run, ...args) => page.evaluate(([file, source, args]) => {
+    const tile = canvas.tiles.placeables.find(t => t.document.texture.src.endsWith(`/${file}`));
+    return new Function("tile", "args", `return (${source})(tile, ...args)`)(tile, args);
+  }, [file, run.toString(), args]);
   let tiles;
   await group("tiles", async () => {
     // A moving picture too, made here because Foundry's own ones have no markers.
@@ -355,10 +364,6 @@ try {
     await measure("tiles lean by their shape and height; one on raised floor goes with it, and an overhead one without a height is flat", WHOLE, TILE_MARKS, { save: "2 tiles" });
     await measure("a moving picture on raised floor leans too", [8, 6, 16], { orange: [5.3, 2.63, 30] }, { slack: 4 });
 
-    const tile = (file, run, ...args) => page.evaluate(([file, source, args]) => {
-      const tile = canvas.tiles.placeables.find(t => t.document.texture.src.endsWith(`/${file}`));
-      return new Function("tile", "args", `return (${source})(tile, ...args)`)(tile, args);
-    }, [file, run.toString(), args]);
     await tile("spire.png", tile => tile.document.update({ rotation: 90, x: tile.document.x - 100, y: tile.document.y - 100 }, { animate: false }));
     await measure("a turned tile leans towards its own raised end", WHOLE, { red: [14, 11.5, TILE_MARKS.red[2]], blue: [14, 8.5, TILE_MARKS.blue[2]] });
     await tile("spire.png", tile => tile.document.update({ rotation: 0, x: tile.document.x + 100, y: tile.document.y + 100, "texture.scaleX": -1 }, { animate: false }));
@@ -385,6 +390,46 @@ try {
     await page.waitForTimeout(500);
     const deleted = await tile("rock.png", async tile => { await tile.document.delete(); await gspxTest.frames(); return canvas.tiles.placeables.length; });
     check("changing a tile's picture and deleting a tile work", deleted === 6, `${deleted} tiles left`);
+  });
+
+  await group("lamps on a raised wall, and a block", async () => {
+    await show(await makeScene("Standing", PICTURES.standing, {
+      plan: {
+        areas: [{ name: "Wall", height: 200, box: [8, 4, 0.5, 7] }, { name: "Block", height: 60, box: [16, 3, 2, 3] }],
+        tiles: [{ tile: "lamp-magenta.png", shape: "level", height: 30 }, { tile: "crate.png", shape: "block", height: 60 }, { tile: "lamp-cyan.png", shape: "level", height: 30 }]
+      },
+      tiles: [{ src: PICTURES.magentaLamp, at: [7, 7, 1, 1] }, { src: PICTURES.crate, at: [15, 8, 4, 5] }, { src: PICTURES.cyanLamp, at: [8.5, 7, 1, 1] }]
+    }));
+    const LEFT = [3.5, 7.5, 20], RIGHT = [13, 7.5, 20], magenta = [7.5, 7.5, 30], cyan = [9, 7.5, 30], yellow = [17, 10.5, 60];
+    const isHidden = async (name, colour, view) => {
+      const seen = (await look(view))[colour];
+      check(name, !seen, seen ? `${seen.count} pixels of its mark are seen` : "");
+    };
+    await measure("from the right, the lamp on the right of a raised wall is seen", RIGHT, { cyan }, { save: "2 lamps on a wall, from the right" });
+    await isHidden("and the lamp on its left is hidden behind it", "magenta", RIGHT);
+    await measure("from the left, the lamp on the left is seen", LEFT, { magenta }, { save: "2 lamps on a wall, from the left" });
+    await isHidden("and the one on the right is hidden", "cyan", LEFT);
+
+    // From the top of a block, across its side, to the ground in front of it, a few pixels before and after each edge.
+    const side = y => page.evaluate(y => [[16.1, 60], [15.96, 60], [16.04, 0], [15.96, 0]].map(([x, height]) => gspxTest.pixel(x, y, height)), y);
+    const off = (one, other) => Math.max(...one.flat().map((value, i) => Math.abs(value - other.flat()[i])));
+    await look(WHOLE, { save: "2 a block" });
+    const map = await side(4.5), block = await side(10.5);
+    check("a block has sides in its own colour, like those of a raised part of the map",
+      block.slice(1, 3).every(([, green, blue]) => (blue > 100) && (green < 25)) && (off(map, block) < 12), JSON.stringify({ map, block }));
+    await tile("crate.png", tile => tile.document.update({ rotation: 180 }, { animate: false }));
+    await look(WHOLE);
+    const turned = await side(10.5);
+    check("turned upside down it is still lit from the same side", off(block, turned) < 12, JSON.stringify({ block, turned }));
+
+    await tile("crate.png", tile => { canvas.tiles.activate(); tile.control(); });
+    await tile("lamp-magenta.png", tile => tile.control({ releaseOthers: false }));
+    await page.waitForTimeout(300);
+    const flat = ([x, y]) => [x, y, 0];
+    await measure("selected, the block is flat, and the lamp behind the wall is seen where its frame is", RIGHT, { yellow: flat(yellow), magenta: flat(magenta) }, { save: "2 a block and a hidden lamp, selected" });
+    await page.evaluate(() => { canvas.tiles.releaseAll(); canvas.tokens.activate(); });
+    await measure("let go, the block stands up again", RIGHT, { yellow });
+    await isHidden("and the lamp is behind the wall again", "magenta", RIGHT);
   });
 
   await group("a map that is a tile over a backdrop", async () => {
