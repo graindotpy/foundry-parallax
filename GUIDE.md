@@ -31,7 +31,7 @@ A drawing always lies flat on top of the map, so take away any shape that you ha
 
 ### Walls and stairs
 
-Raised walls give a dungeon the most depth: they stand up around the rooms, and you see their stone sides as you move past. Where a wall that blocks sight runs along a raised wall, players see its top next to all the floor that they can see, and it is lit like that floor. They still can't see what is behind it, and nothing changes in what their tokens can see. This works for walls and for pillars up to about two squares thick. A bigger block with sight walls along its edges leans for everybody, but its sides stay hidden from players.
+Raised walls give a dungeon the most depth: they stand up around the rooms, and you see their stone sides as you move past. Where a wall that blocks sight runs along a raised wall, players see its top next to all the floor that they can see, and it is lit like that floor. They still can't see what is behind it, and nothing changes in what their tokens can see. This works for walls and for pillars up to about two squares thick. A bigger block with sight walls along its edges leans for everybody, but its sides stay hidden from players. Pillars and other things that stand close to a wall are seen whole too, also where they lean over it.
 
 When Claude raises the walls of a map, it leaves out the doors and a little of the wall on each side of them, so that they stay flat and line up with the door you click. If you draw the walls yourself, do the same.
 

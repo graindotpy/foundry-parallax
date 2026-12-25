@@ -692,6 +692,22 @@ try {
     check("a token sees the tops of the walls around it, and nothing behind them", sees(seen) && matches(seen) && hides(seen), JSON.stringify(seen));
     await page.evaluate(() => game.modules.get("grainserver-parallax").api.showHeights());
     await page.evaluate(() => game.modules.get("grainserver-parallax").api.showHeights(false));
+    // Here the wall between the rooms leans over the one that the token can't see. The floor right behind it stays hidden.
+    await look([5, 7.5, 20], { save: "9 walls, over an unseen room" });
+    const over = await page.evaluate(() => [[11.9, 12, 12.1], [12.25, 12.5]].map(across => [5, 6, 8].flatMap(y => across.map(x => Math.max(...gspxTest.pixel(x, y, 30))))));
+    check("a top that leans over an unseen room is seen, and nothing of the room", (Math.min(...over[0]) > 150) && (Math.max(...over[1]) < 110), JSON.stringify(over));
+    const drawn = await page.evaluate(async () => {
+      const [mesh] = canvas.hidden.children.find(child => child.constructor.name === "ParallaxGuide").children, { render } = mesh;
+      let count = 0;
+      mesh.render = function(renderer) { count++; render.call(this, renderer); };
+      await gspxTest.frames(10);
+      const still = count;
+      game.modules.get("grainserver-parallax").api.look(6, 7.5, 20);
+      await gspxTest.frames(10);
+      delete mesh.render;
+      return { still, moved: count - still };
+    });
+    check("the guide to the tops is only drawn again when the view changes", (drawn.still === 0) && (drawn.moved === 1), JSON.stringify(drawn));
 
     // Next door: the walls it saw before stay as explored as the floor beside them.
     await page.evaluate(async () => {
@@ -707,16 +723,19 @@ try {
 
     await page.evaluate(() => canvas.scene.deleteEmbeddedDocuments("Wall", [], { deleteAll: true }));
     await page.waitForTimeout(700);
-    const added = () => page.evaluate(() => [canvas.masks.vision, canvas.visibility, canvas.effects.illumination].map(c => (c.filters ?? []).filter(f => f.uniforms.guideTexture).length).join());
-    check("without walls that block sight everything is left to Foundry", (await added()) === "0,0,0", await added());
-
-    const night = at => makeScene(`Night ${at}`, PICTURES.rooms, {
-      ...setup, scene: { tokenVision: true, environment: { darknessLevel: 1, globalLight: { enabled: false } } }, lights: [{ at, config: { bright: 60, dim: 60, attenuation: 0 } }]
+    const added = () => page.evaluate(() => {
+      const { background, coloration, illumination } = canvas.effects;
+      return [canvas.masks.vision, canvas.visibility, illumination, coloration, background.lighting].map(c => (c.filters ?? []).filter(f => f.uniforms.guideTexture).length).join();
     });
+    check("without walls that block sight everything is left to Foundry", (await added()) === "0,0,0,0,0", await added());
+
+    const dark = { tokenVision: true, environment: { darknessLevel: 1, globalLight: { enabled: false } } };
+    // With its luminosity turned up a lamp also shows the map's picture brighter than it is.
+    const night = (at, more) => makeScene(`Night ${at}`, PICTURES.rooms, { ...setup, scene: dark, lights: [{ at, config: { bright: 60, dim: 60, attenuation: 0, luminosity: 0.7 } }], ...more });
     await show(await night([7, 5]));
     await see();
     seen = await bright("9 walls, a light in the room");
-    check("a light in the room lights the tops of its walls", sees(seen) && matches(seen) && hides(seen) && ((await added()) === "1,1,1"), JSON.stringify(seen));
+    check("a light in the room lights the tops of its walls", sees(seen) && matches(seen) && hides(seen) && ((await added()) === "1,1,1,1,1"), JSON.stringify(seen));
     await show(await night([15, 5]));
     await see();
     seen = await bright("9 walls, a light next door");
@@ -728,32 +747,76 @@ try {
       const floor = await page.evaluate(() => Math.max(...gspxTest.pixel(8, 5, 0)));
       check(`nor when the view is at ${view[0]}`, tops.every(top => Math.abs(top - floor) < 15), `${tops.join()}, floor ${floor}`);
     }
+    // A Gamemaster sees both rooms. The top of the wall between them has the light from either, but its side only that of the room
+    // on the left, which it faces from here.
+    const facing = [];
+    for ( const at of [[7, 5], [15, 5]] ) {
+      await show(await night(at, { tokens: [] }));
+      await look([5, 7.5, 20], { save: `9 walls, a light at ${at[0]}, for a Gamemaster` });
+      facing.push(await page.evaluate(() => [[12, 6, 30], [11.87, 6, 15]].map(spot => Math.max(...gspxTest.pixel(...spot)))));
+    }
+    const [[top, side], [topNext, sideNext]] = facing;
+    check("the top of a wall has the light of both rooms, and its side that of the room it faces", (Math.min(top, topNext) > 200) && (sideNext < 0.7 * side), JSON.stringify(facing));
     // Where the wall between the rooms meets the one at the top: no bites out of the part beside the room.
     await show(await night([7, 5]));
     await see();
     await look([9, 5, 12], { save: "9 walls, where they meet" });
     const joint = await page.evaluate(() => [11, 11.4, 11.8, 12].flatMap(x => [2.92, 3, 3.08].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
     check("the tops are whole up to where walls meet", Math.min(...joint) > 150, joint.join());
-    // Coloured lamps: a raised wall gets the colour that Foundry gives the same paint when it is flat, whatever the floor.
+
+    // A bit of wall that sticks out hides a long, narrow piece of floor along the wall at the top, from 8 to about 5 across.
+    await show(await makeScene("Walls cut off", PICTURES.rooms, { ...setup, walls: [...WALLS, [8, 3, 8, 3.6]], tokens: [{ ...setup.tokens[0], at: [10, 3.5] }], scene: { tokenVision: true } }));
+    await see();
+    await look(WHOLE, { save: "9 walls, where the seen part ends" });
+    const [lit, hidden] = await page.evaluate(() => [[4, 4.6], [5.6, 6.2, 6.8, 7.4]].map(along => along.flatMap(x => [2.89, 2.95, 3, 3.05, 3.11].map(y => Math.max(...gspxTest.pixel(x, y, 30))))));
+    check("the seen part of a top ends straight across the wall, not in a point", (Math.min(...lit) > 150) && (Math.max(...hidden) < 110), JSON.stringify({ lit, hidden }));
+
+    // A thin wall that meets a thick block, a pillar with walls around it, and one so close to the wall between the rooms that it
+    // leans over it.
+    const block = [[3.15, 3.15], [11.85, 3.15], [11.85, 11.85], [6, 11.85], [6, 9], [3.15, 9]];
+    const pillar = [[6.5, 4.5], [7.7, 4.5], [7.7, 5.7], [6.5, 5.7]], around = pillar.map((corner, i) => [...corner, ...pillar[(i + 1) % 4]]);
+    await show(await makeScene("Walls and a block", PICTURES.rooms, {
+      ...setup, walls: [...WALLS, ...around], scene: { tokenVision: true },
+      plan: { areas: [{ name: "Walls", height: 30, outline: [ring, block, rooms[1]] }, { name: "Pillars", height: 30, outline: [pillar, [[11.2, 5], [11.8, 5], [11.8, 5.6], [11.2, 5.6]]] }] }
+    }));
+    await see();
+    await look([5, 7.5, 20], { save: "9 walls, a thick block and pillars" });
+    const beside = await page.evaluate(() => Object.fromEntries(Object.entries({
+      wall: [7, 7.5, 8, 8.5, 8.9].map(y => [2.9, y]), pillar: [[6.6, 4.6], [7.6, 4.6], [7.1, 5.1], [6.6, 5.6], [7.6, 5.6]], leaning: [11.3, 11.5, 11.7, 11.78].map(x => [x, 5.3])
+    }).map(([name, spots]) => [name, spots.map(([x, y]) => Math.max(...gspxTest.pixel(x, y, 30)))])));
+    check("a thin wall is seen right up to the thick block that it meets", Math.min(...beside.wall) > 150, beside.wall.join());
+    check("a pillar with walls around it is seen whole", Math.min(...beside.pillar) > 150, beside.pillar.join());
+    check("a pillar that leans over a wall is seen whole", Math.min(...beside.leaning) > 150, beside.leaning.join());
+
+    // A raised wall gets the colour that Foundry gives the same paint when it is flat, whatever the floor. The flat paint is
+    // measured a little way from the line that blocks light, because light fades over the last bit before it. Two lamps may
+    // come out a bit stronger: what Foundry makes of them together depends on how bright the picture under them is.
+    const lamp = (at, color) => ({ at, config: { bright: 60, dim: 60, attenuation: 0, color, alpha: 0.4 } });
+    const sight = more => ({ tokens: [{ ...setup.tokens[0], sight: { enabled: true, range: 100, ...more } }] });
     for ( const [name, floor] of [["pale", PICTURES.rooms], ["dark", PICTURES.dusk]] ) {
-      const lamp = (at, color) => ({ at, config: { bright: 60, dim: 60, attenuation: 0, color, alpha: 0.4 } });
-      await show(await makeScene(`Lamps ${name}`, floor, {
-        ...setup, scene: { tokenVision: true, environment: { darknessLevel: 1, globalLight: { enabled: false } } }, lights: [lamp([7, 5], "#ff4400"), lamp([5, 9], "#4400ff")]
-      }));
-      await see();
-      await look(WHOLE, { save: `9 walls, coloured lamps on a ${name} floor` });
-      const raised = await page.evaluate(() => [[2.95, 6], [7, 2.95], [3, 9], [9, 12.05]].map(([x, y]) => gspxTest.pixel(x, y, 30)));
-      await setStrength(0);
-      await page.waitForTimeout(700);
-      await look(WHOLE);
-      const flat = await page.evaluate(() => [[3.08, 6], [7, 3.08], [3.08, 9], [9, 11.92]].map(([x, y]) => gspxTest.pixel(x, y, 0)));
-      await setStrength(100);
-      await page.waitForTimeout(700);
-      const off = Math.max(...raised.flatMap((colour, i) => colour.map((value, k) => Math.abs(value - flat[i][k]))));
-      check(`coloured lamps tint raised walls like flat ones, beside a ${name} floor`, off <= 12, `at most ${off} of 255 off: ${JSON.stringify({ raised, flat })}`);
+      for ( const [what, limit, things] of [
+        ["coloured lamps tint", 16, { lights: [lamp([7, 5], "#ff4400"), lamp([5, 9], "#4400ff")] }],
+        ["a token's coloured sight tints", 12, sight({ color: "#ff4400" })],
+        ["a lamp in a token's darkvision colours", 12, { lights: [lamp([7, 5], null)], ...sight({ visionMode: "darkvision" }) }]
+      ] ) {
+        await show(await makeScene(`${what} ${name}`, floor, { ...setup, scene: dark, ...things }));
+        await see();
+        const colours = async (away, height) => {
+          await look(WHOLE, height ? { save: `9 walls, ${what}, ${name}` } : {});
+          return page.evaluate(([away, height]) => Array.from({ length: 13 }, (_, i) => 4 + (i / 2)).flatMap(at => [[3 + away, at], [at, 3 + away], [at, 12 - away]]).map(([x, y]) => gspxTest.pixel(x, y, height)), [away, height]);
+        };
+        const raised = await colours(-0.05, 30);
+        await setStrength(0);
+        await page.waitForTimeout(700);
+        const flat = await colours(0.115, 0);
+        await setStrength(100);
+        await page.waitForTimeout(700);
+        const off = raised.map((colour, i) => Math.max(...colour.map((value, k) => Math.abs(value - flat[i][k])))), worst = off.indexOf(Math.max(...off));
+        check(`${what} raised walls like flat ones, beside a ${name} floor`, off[worst] <= limit, `at most ${off[worst]} of 255 off: ${raised[worst].join()} and ${flat[worst].join()}, ${JSON.stringify(off)}`);
+      }
     }
     await show(areas);
-    check("and the next scene is left alone", (await added()) === "0,0,0", await added());
+    check("and the next scene is left alone", (await added()) === "0,0,0,0,0", await added());
   });
 
   for ( const folder of existsSync(ART) ? readdirSync(ART) : [] ) {
