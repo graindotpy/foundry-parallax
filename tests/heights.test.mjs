@@ -231,6 +231,17 @@ test("a thin wall is whole up to the platform that it meets, and no part of a pl
   for ( const [x, y] of [[5, 2.9], [5.6, 2.95], [2, 2.5], [9.9, 0.1]] ) assert.equal(wallAt(joined, x, y), 0, `${x}, ${y}`);
 });
 
+test("a thin wall that goes on along the side of a platform ends where that begins, straight across", () => {
+  const outline = [[0.9, 1], [1.1, 1], [1.1, 6], [5, 6], [5, 10], [0.9, 10]], line = [1, 1, 1, 10];
+  for ( const walls of [[line], [line, [1, 6, 5, 6]]] ) {
+    const field = heightsOf([{ height: 20, outline }], 10, 10, { walls });
+    for ( const x of [0.89, 0.92, 1, 1.08] ) { // The first is right outside it.
+      for ( const y of [2, 4, 5, 5.5, 5.95] ) assert.ok(wallAt(field, x, y).ends, `the wall at ${x}, ${y}`);
+      for ( const y of [6.2, 6.5, 7, 9] ) assert.equal(wallAt(field, x, y), 0, `the platform at ${x}, ${y}`);
+    }
+  }
+});
+
 test("what lies on top of a raised wall is no wall, and walls go by the place of the map", () => {
   const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
   assert.deepEqual(wallAt(field, 5, 2).ends, [5, 1, 5, 7]);

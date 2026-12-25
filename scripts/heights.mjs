@@ -309,6 +309,9 @@ const WALL_REACH = 1;
 /** The corner of a platform is this far from the part of it that is no wall, and a little: the diagonal of WALL_REACH. */
 const ROUND_CORNER = 1.5 * WALL_REACH;
 
+/** A wall that starts at a platform is thinner than twice this, in squares. */
+const THIN = 0.5 * WALL_REACH;
+
 /** How close to such a wall a raised part has to come to belong to it. */
 const TOUCHES = 0.1;
 
@@ -341,7 +344,7 @@ function nearestLines(lines, cols, rows, cells) {
 /**
  * Which cells of a raised part are a wall, or a pillar with walls around it, and to which of the walls that block sight does
  * each belong? What goes further than WALL_REACH from those is not a wall, and neither is what lies around that: the rim and
- * the corners of a platform are floor like the rest of it. But a thin wall that starts at a platform is whole.
+ * the corners of a platform are floor like the rest of it. But a thin wall that starts at a platform is whole up to there.
  * @param {{depth: Float32Array, left: number, top: number, w: number, h: number}} part    Its cells, with their depthInside
  * @param {object} map
  * @param {Float32Array} map.away             From nearestLines
@@ -355,6 +358,12 @@ function nearestLines(lines, cols, rows, cells) {
  */
 function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cells }, table) {
   const on = k => ((top + Math.floor(k / w)) * cols) + left + (k % w);
+  /** The wall nearest to a cell, how far along that is, and how far to the left of it the cell is, in squares. */
+  const beside = k => {
+    const n = nearest[on(k)], [x1, y1, x2, y2] = walls[n], length = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / length, dy = (y2 - y1) / length;
+    const x = ((left + (k % w) + 0.5) / cells) - x1, y = ((top + Math.floor(k / w) + 0.5) / cells) - y1;
+    return { n, along: Math.min(length, Math.max(0, (x * dx) + (y * dy))), off: (x * dy) - (y * dx) };
+  };
   const own = new Uint8Array(w * h), near = new Uint8Array(w * h).fill(1);
   let least = Infinity, floor = false;
   for ( let k = 0; k < own.length; k++ ) {
@@ -368,15 +377,18 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
   const size = { cellWidth: 1 / cells, cellHeight: 1 / cells, open: { left: true, top: true, right: true, bottom: true } };
   const inside = edgeDistance(own, w, h, size);
   if ( floor ) {
-    const toFloor = edgeDistance(near, w, h, size);
+    const toFloor = edgeDistance(near, w, h, size), toThick = edgeDistance(Uint8Array.from(inside, far => (far < THIN) ? 1 : 0), w, h, size);
+    const place = k => { const { n, along } = beside(k); return (n * 1e5) + Math.round(along * cells); }, thick = new Set();
     let end = [];
     for ( let k = 0; k < own.length; k++ ) {
-      if ( own[k] && (toFloor[k] <= ROUND_CORNER) ) own[k] = 0;
-      else if ( own[k] ) end.push(k);
+      if ( !own[k] || (toFloor[k] > ROUND_CORNER) ) { if ( own[k] ) end.push(k); continue; }
+      own[k] = 0;
+      if ( toThick[k] <= THIN ) thick.add(place(k));
     }
-    // A thin wall that starts at the platform goes on from here, which a corner doesn't. Take back the piece in between.
-    for ( let far = 0; far <= (ROUND_CORNER - WALL_REACH) * cells; far++ ) {
-      end = end.flatMap(k => [k - 1, k + 1, k - w, k + w]).filter(k => (depth[k] >= 0) && !own[k] && (toFloor[k] > WALL_REACH) && (own[k] = 1));
+    // A thin wall that starts at the platform goes on from here, which a corner doesn't. Take that back, up to the first place
+    // along it where something is thick, so that it ends straight across.
+    while ( end.length ) {
+      end = end.flatMap(k => [k - 1, k + 1, k - w, k + w]).filter(k => (depth[k] >= 0) && !own[k] && (away[on(k)] <= THIN) && !thick.has(place(k)) && (own[k] = 1));
     }
   }
 
@@ -385,10 +397,7 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
   const sides = new Map();
   for ( let k = 0; k < own.length; k++ ) {
     if ( !own[k] ) continue;
-    const n = nearest[on(k)], [x1, y1, x2, y2] = walls[n], dx = x2 - x1, dy = y2 - y1;
-    const x = ((left + (k % w) + 0.5) / cells) - x1, y = ((top + Math.floor(k / w) + 0.5) / cells) - y1;
-    const off = ((x * dy) - (y * dx)) / (Math.hypot(dx, dy) || 1), side = (off > 0) ? 0 : 2;
-    const far = sides.get(n) ?? [0, 0, 0, 0];
+    const { n, off } = beside(k), side = (off > 0) ? 0 : 2, far = sides.get(n) ?? [0, 0, 0, 0];
     far[side] = Math.max(far[side], Math.abs(off));
     far[side + 1] = Math.max(far[side + 1], Math.abs(off) + inside[k]);
     sides.set(n, far);
@@ -399,7 +408,8 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
     if ( table.length < MOST_WALLS ) numbers.set(n, table.push([...walls[n], (one + other) / 2, (one - other) / 2]));
   }
   // The cells right around it too, because a sheer side is read from both sides of its outline.
-  return Uint16Array.from(own, (is, k) => (is || ((depth[k] < 0) && (depth[k] > -BESIDE))) ? numbers.get(nearest[on(k)]) ?? 0 : 0);
+  const next = k => (depth[k] < 0) && (depth[k] > -BESIDE) && [-w - 1, -w, 1 - w, -1, 1, w - 1, w, w + 1].some(step => own[k + step]);
+  return Uint16Array.from(own, (is, k) => (is || next(k)) ? numbers.get(nearest[on(k)]) ?? 0 : 0);
 }
 
 /**
