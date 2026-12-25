@@ -975,7 +975,8 @@ try {
     await see();
     await look([4, 5, 8], { save: "9 walls, a thick one that parts" });
     const down = await page.evaluate(() => Array.from({ length: 41 }, (_, i) => Math.max(...gspxTest.pixel(2.7, 5.8 + (i * 0.01), 30))));
-    const between = down.filter(value => (value > 0.1 * down[0]) && (value < 0.9 * down[0])).length;
+    // Two pixels lie between two spots, and the edge fades over about four of them. A hard one has only one spot in it.
+    const between = down.filter(value => (value > 0.05 * down[0]) && (value < 0.95 * down[0])).length;
     check("the seen part of a top ends right where another wall goes on, and softly", (Math.min(...down.slice(0, 18)) > 150) && (Math.max(...down.slice(24)) < 60) && (between > 1), down.join());
     const thick = await page.evaluate(() => [2.6, 2.7, 2.8, 2.9, 3, 3.08].map(x => [4.05, 4.2, 4.6, 5, 5.5, 5.95].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
     check("the top of a thick wall is seen whole", Math.min(...thick.flat()) > 150, JSON.stringify(thick));
