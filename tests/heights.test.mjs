@@ -425,6 +425,40 @@ test("where walls meet, the top of each goes on to the far side of the others, a
   assert.deepEqual([west.meets[0], east.meets[0]], Array(2).fill(others.map(({ number }) => number).sort()));
 });
 
+test("a very short wall meets the ones before and after it at one end each", () => {
+  // Walls along a curve, with a bit between two of them. Both of its ends are close to both of theirs.
+  const walls = [[1, 5, 4.96, 5], [4.96, 5, 5.03, 5.01], [5.03, 5.01, 9, 5.7]], outline = [[1, 4.9], [5, 4.9], [9, 5.6], [9, 5.8], [5, 5.1], [1, 5.1]];
+  const field = heightsOf([{ height: 20, outline }], 10, 10, { walls });
+  const [left, short, right] = [[3, 5], [5, 4.95], [7, 5.35]].map(([x, y]) => wallAt(field, x, y));
+  assert.deepEqual([left, short, right].map(({ ends }) => ends.map(value => Math.round(100 * value) / 100)), walls);
+  assert.deepEqual(short.meets, [[left.number], [right.number]]);
+  for ( const { corners, top } of [left, short, right] ) assert.deepEqual([corners, top.slice(2)], [[0, 0, 0, 0], [0, 0]], "it goes on almost straight");
+});
+
+test("a pillar is seen and lit as a whole, whichever walls run up to it, through it or around it", () => {
+  const around = [[4.6, 4.6, 5.4, 4.6], [5.4, 4.6, 5.4, 5.4], [5.4, 5.4, 4.6, 5.4], [4.6, 5.4, 4.6, 4.6]];
+  const shapes = { round: { circle: [5, 5, 0.4] }, square: { box: [4.6, 4.6, 0.8, 0.8] }, "on its tip": { outline: [[5, 4.6], [5.4, 5], [5, 5.4], [4.6, 5]] } };
+  const lines = { "along its side": [[4.55, 1, 4.55, 9]], "through it": [[1, 5, 9, 5]], "with a corner in it": [[1, 5, 5, 5], [5, 5, 5.02, 9]], "at its edge": [[5.4, 5, 9, 5], [5, 5.4, 5, 9]], around };
+  for ( const [shape, area] of Object.entries(shapes) ) {
+    for ( const [which, walls] of Object.entries(lines) ) {
+      const field = heightsOf([{ height: 20, ...area }], 10, 10, { walls }), what = `a ${shape} one, ${which}`;
+      const [middle, ...others] = [[5, 5], [4.7, 5], [5.3, 5], [5, 4.7], [5, 5.3], [5.13, 5.13]].map(([x, y]) => wallAt(field, x, y));
+      for ( const other of others ) assert.deepEqual(other, middle, what);
+      const { ends: [x1, y1, x2, y2], half, off, corners, top, meets } = middle;
+      near(half, 0.4, 0.04, what); near((x1 + x2) / 2, 5, 0.04, what); near((y1 + y2) / 2, 5, 0.04, what); near(Math.hypot(x2 - x1, y2 - y1), 0.8, 0.07, what);
+      assert.deepEqual([off, corners, top.slice(2), meets], [0, [0, 0, 0, 0], [0, 0], [[], []]], what);
+    }
+  }
+  // Walls that meet beside one go by each other, and not by how wide it is.
+  const corner = heightsOf([{ height: 20, box: [[1, 4.9, 4.1, 0.2], [4.9, 5, 0.2, 4]] }, { height: 20, circle: [5.45, 5.5, 0.4] }], 10, 10, { walls: [[1, 5, 5, 5], [5, 5, 5, 9]] });
+  const [along, down, pillar] = [[3, 5], [5, 8], [5.5, 5.5]].map(([x, y]) => wallAt(corner, x, y));
+  near(pillar.half, 0.4, 0.04); assert.deepEqual([along.meets, down.meets], [[[], [down.number]], [[along.number], []]]); near(along.top[3], 0.1, 0.04);
+  // A bit of wall is no pillar, and neither is a platform.
+  const stub = heightsOf([{ height: 20, box: [4.9, 4, 0.2, 0.6] }], 10, 10, { walls: [[5, 1, 5, 9]] });
+  assert.deepEqual([wallAt(stub, 5, 4.3).ends, wallAt(stub, 5, 4.3).half], [[5, 1, 5, 9], 0]);
+  assert.equal(heightsOf([{ height: 5, box: [3, 3, 4, 4] }], 10, 10, { walls: [[3, 3, 7, 3]] }).walled, false);
+});
+
 test("a map with very many walls is quick to work out", () => {
   const walls = Array.from({ length: 80 * 80 }, (_, i) => [i % 80, Math.floor(i / 80)]).flatMap(([x, y]) => [[x, y, x + 1, y], [x, y, x, y + 1]]);
   const started = performance.now();
