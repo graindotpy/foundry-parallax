@@ -171,7 +171,7 @@ function targets() {
 function makeFilter({ seenOnly = false, tint = false, keepsSeen = false }, guideTexture, seen, beside) {
   const filter = new PIXI.Filter(FILTER_VERTEX, filterFragment({ seenOnly, tint }), {
     guideTexture, screenDimensions: [1, 1], ...(seenOnly ? { visionTexture: seen, hasVision: false } : {}),
-    ...(tint ? { primaryTexture: canvas.primary.renderTexture } : {})
+    ...(tint ? { primaryTexture: null } : {})
   });
   if ( beside ) {
     for ( const key of ["resolution", "multisample", "autoFit"] ) filter[key] = beside[key];
@@ -180,6 +180,7 @@ function makeFilter({ seenOnly = false, tint = false, keepsSeen = false }, guide
   filter.apply = function(manager, input, output, clear) {
     this.uniforms.screenDimensions = canvas.screenDimensions;
     if ( seenOnly ) this.uniforms.hasVision = canvas.visibility.visible;
+    if ( tint ) this.uniforms.primaryTexture = canvas.primary.renderTexture;
     if ( copy ) {
       const { width, height } = canvas.app.renderer.screen;
       if ( (seen.width !== width) || (seen.height !== height) ) seen.resize(width, height);
