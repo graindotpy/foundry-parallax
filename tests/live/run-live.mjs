@@ -966,18 +966,18 @@ try {
     const [lit, hidden] = await page.evaluate(() => [[4, 4.6], [5.6, 6.2, 6.8, 7.4]].map(along => along.flatMap(x => [2.89, 2.95, 3, 3.05, 3.11].map(y => Math.max(...gspxTest.pixel(x, y, 30))))));
     check("the seen part of a top ends straight across the wall, not in a point", (Math.min(...lit) > 150) && (Math.max(...hidden) < 110), JSON.stringify({ lit, hidden }));
 
-    // Beside the room is the wall of a passage. Up to 5 down both of them are one thick wall, of which the token sees all of the
+    // Beside the room is the wall of a passage. Up to 6 down both of them are one thick wall, of which the token sees all of the
     // top. From there on the wall of the passage is a thin one of its own, which it can't see.
     await show(await makeScene("Walls that part", PICTURES.rooms, {
-      ...setup, walls: [...WALLS, [2.7, 4, 3, 4], [2.7, 4, 2.7, 5], [2.7, 5, 2.7, 8]], scene: { tokenVision: true },
-      plan: { areas: [...setup.plan.areas, { name: "Passage", height: 30, box: [[2.55, 4, 0.6, 1], [2.6, 5, 0.2, 3]] }] }
+      ...setup, walls: [...WALLS, [2.7, 4, 3, 4], [2.7, 4, 2.7, 6], [2.7, 6, 2.7, 8]], scene: { tokenVision: true },
+      plan: { areas: [...setup.plan.areas, { name: "Passage", height: 30, box: [[2.55, 4, 0.6, 2], [2.6, 6, 0.2, 2]] }] }
     }));
     await see();
     await look([4, 5, 8], { save: "9 walls, a thick one that parts" });
-    const down = await page.evaluate(() => Array.from({ length: 41 }, (_, i) => Math.max(...gspxTest.pixel(2.7, 4.8 + (i * 0.01), 30))));
+    const down = await page.evaluate(() => Array.from({ length: 41 }, (_, i) => Math.max(...gspxTest.pixel(2.7, 5.8 + (i * 0.01), 30))));
     const between = down.filter(value => (value > 0.1 * down[0]) && (value < 0.9 * down[0])).length;
     check("the seen part of a top ends right where another wall goes on, and softly", (Math.min(...down.slice(0, 18)) > 150) && (Math.max(...down.slice(24)) < 60) && (between > 1), down.join());
-    const thick = await page.evaluate(() => [2.6, 2.7, 2.8, 2.9, 3, 3.08].map(x => [4.05, 4.2, 4.4, 4.6, 4.8, 4.95].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
+    const thick = await page.evaluate(() => [2.6, 2.7, 2.8, 2.9, 3, 3.08].map(x => [4.05, 4.2, 4.6, 5, 5.5, 5.95].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
     check("the top of a thick wall is seen whole", Math.min(...thick.flat()) > 150, JSON.stringify(thick));
     // The corner of the passage's wall lies right in the side of the one around the rooms.
     const across = await page.evaluate(() => Array.from({ length: 33 }, (_, i) => Math.max(...gspxTest.pixel(3.15, 3.96 + (i * 0.0025), 15))));
