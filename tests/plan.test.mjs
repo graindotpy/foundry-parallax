@@ -137,6 +137,24 @@ test("a new outline takes the place of the old one, whatever kind it is", () => 
   assert.deepEqual(both.flags.areas, [{ name: "Pit", shape: "level", height: -40, outline: pit.outline, circle: [10, 10, 2] }]);
 });
 
+test("doors go by the walls until they get a height, and 0 is one too", () => {
+  const heightOf = scene => readScene(scene.flags[MOD]).doors;
+  const scene = makeScene({ areas: [pit] }), before = readPlan(scene, map);
+  assert.deepEqual(["doors" in before, heightOf(scene)], [false, null]);
+  for ( const doors of [0, 12] ) {
+    const changed = save(scene, changePlan(scene, map, { doors }));
+    assert.deepEqual([heightOf(changed), readPlan(changed, map).doors], [doors, doors]);
+    assert.deepEqual(changePlan(changed, map, readPlan(changed, map), { replace: true }).flags, {}, "the same plan again");
+    assert.deepEqual(changePlan(changed, map, { areas: [pit] }).flags, {}, "a plan that says nothing about them");
+    for ( const [plan, options] of [[{ doors: null }, {}], [before, { replace: true }]] ) {
+      assert.deepEqual(readPlan(save(changed, changePlan(changed, map, plan, options)), map), before);
+    }
+  }
+  assert.deepEqual(problems({ doors: -5 }), ["Number"]);
+  assert.deepEqual(problems({ doors: "high" }), ["Number"]);
+  for ( const doors of ["", "12", -5, NaN, undefined] ) assert.equal(readScene({ doors }).doors, null);
+});
+
 test("replacing with the plan from before puts everything back", () => {
   const scene = makeScene({ areas: [{ name: "Hill", shape: "rooted", height: 20, box: [1, 1, 4, 4] }, pit] });
   scene.tiles[0].flags[MOD] = { shape: "rooted", height: 20 };
@@ -239,7 +257,7 @@ test("floor tiles follow the map, and overhead tiles stay flat unless they are t
 
 test("saved settings that make no sense are left out instead of breaking the scene", () => {
   const areas = [null, 5, {}, { name: "A", shape: "odd", height: 3, circle: [1, 1, 1] }, { ...pit, outline: "x" }];
-  assert.deepEqual(readScene({ areas, origin: "x", backdrop: null }), { areas: [], origin: [0, 0], backdrop: 0, picture: "", white: 0, black: 0 });
+  assert.deepEqual(readScene({ areas, origin: "x", backdrop: null }), { areas: [], origin: [0, 0], backdrop: 0, doors: null, picture: "", white: 0, black: 0 });
   assert.deepEqual(readPlan(makeScene({ areas }), map).areas, []);
   assert.equal(readArea({ name: "Two", height: 3, circle: [[1, 1, 1], [5, 5, 1]] }).parts.length, 2);
 });

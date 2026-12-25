@@ -43,7 +43,10 @@ const OUTLINES = Object.freeze(["outline", "circle", "box"]);
 
 const AREA_KEYS = Object.freeze(["name", "shape", ...NUMBERS, ...OUTLINES, "remove"]);
 const TILE_KEYS = Object.freeze(["tile", "shape", ...TILE_NUMBERS]);
-const SCENE_KEYS = Object.freeze(["areas", "tiles", "origin", "backdrop", "picture", "white", "black"]);
+
+/** The settings of the scene itself, and what they are until someone changes them. */
+const SCENE_SETTINGS = Object.freeze({ origin: [0, 0], backdrop: 0, doors: null, picture: "", white: 0, black: 0 });
+const SCENE_KEYS = Object.freeze(["areas", "tiles", ...Object.keys(SCENE_SETTINGS)]);
 
 /** What readPlan adds for the reader. It is ignored when the plan is sent back. */
 const SCENE_NOTES = Object.freeze(["scene", "id", "size", "square", "units", "map"]);
@@ -59,6 +62,9 @@ const isPoint = isNumbers(2);
 const isRing = value => Array.isArray(value) && (value.length >= 3) && value.every(isPoint);
 const isCircle = value => isNumbers(3)(value) && (value[2] > 0);
 const isBox = value => isNumbers(4)(value) && (value[2] > 0) && (value[3] > 0);
+
+/** The height of all doors, or null to let each go by the walls beside it. */
+const isDoors = value => (value === null) || (isNumber(value) && (value >= 0));
 
 /** One value or a list of them, as a list. Null when anything in it is wrong. */
 function many(value, test) {
@@ -148,7 +154,7 @@ export function readTile(data, overhead = false) {
 /**
  * Get a scene's saved settings ready to draw.
  * @param {object} [data]    The module's flags on the scene
- * @returns {{areas: ReturnType<typeof readArea>[], origin: [number, number], backdrop: number,
+ * @returns {{areas: ReturnType<typeof readArea>[], origin: [number, number], backdrop: number, doors: number|null,
  *   picture: string, white: number, black: number}}
  */
 export function readScene(data = {}) {
@@ -156,6 +162,7 @@ export function readScene(data = {}) {
     areas: (Array.isArray(data.areas) ? data.areas : []).map(readArea).filter(Boolean),
     origin: isPoint(data.origin) ? data.origin : [0, 0],
     backdrop: Number(data.backdrop) || 0,
+    doors: isDoors(data.doors) ? data.doors : null,
     picture: String(data.picture ?? "").trim(),
     white: Number(data.white) || 0,
     black: Number(data.black) || 0
@@ -264,7 +271,7 @@ function describeTile(tile) {
 export function readPlan(scene, map) {
   const { size, distance, units } = scene.grid;
   const saved = scene.flags?.[MOD] ?? {};
-  const settings = SCENE_KEYS.filter(key => !["areas", "tiles"].includes(key) && saved[key] && (String(saved[key]) !== "0,0"));
+  const settings = Object.keys(SCENE_SETTINGS).filter(key => String(saved[key] ?? SCENE_SETTINGS[key]) !== String(SCENE_SETTINGS[key]));
   return {
     scene: scene.name,
     id: scene._id,
@@ -356,14 +363,13 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   }
   const saved = scene.flags?.[MOD] ?? {};
   const flags = {};
-  const settings = { origin: [0, 0], backdrop: 0, picture: "", white: 0, black: 0 };
-  for ( const [key, initial] of Object.entries(settings) ) {
+  for ( const [key, initial] of Object.entries(SCENE_SETTINGS) ) {
     if ( plan[key] === undefined ) {
       if ( replace && (String(saved[key] ?? initial) !== String(initial)) ) flags[key] = initial;
       continue;
     }
     const value = plan[key] ?? initial;
-    const fits = (key === "origin") ? isPoint(value) : (key === "picture") ? (typeof value === "string") : isNumber(value);
+    const fits = (key === "origin") ? isPoint(value) : (key === "picture") ? (typeof value === "string") : (key === "doors") ? isDoors(value) : isNumber(value);
     if ( fits && (String(value) !== String(saved[key] ?? initial)) ) flags[key] = value;
     else if ( !fits ) problem((key === "origin") ? "Origin" : "Number", { item: "plan", key, value: JSON.stringify(value) });
   }

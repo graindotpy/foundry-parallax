@@ -37,6 +37,7 @@
       "NotText": "That isn't a complete plan. Copy all of it, from the first curly bracket to the last."
     },
     "Backdrop": { "Label": "Backdrop height", "Hint": "For a map that is a tile over a backdrop, such as a storm far below: how high the scene's background picture is. Use a negative height for a drop. 0 is level with the floor." },
+    "Doors": { "Label": "Door height", "Hint": "How high the doors that have a picture stand up. Leave it empty to go by the walls: a door between raised walls stands a little lower than they do, and a door between flat walls stays flat. 0 keeps them all flat." },
     "Picture": {
       "Title": "Height picture",
       "Label": "Picture",
