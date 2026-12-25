@@ -413,6 +413,19 @@ test("what lies on top of a raised wall is no wall, and walls go by the place of
   assert.equal(wallAt(field, 5, 4), 0);
 });
 
+test("what ends at a raised wall leaves it the number of its wall, up to its very edge", () => {
+  const wall = { height: 20, box: [4.9, 1, 0.2, 8] }, walls = [[5, 1, 5, 9]], alone = heightsOf([wall], 10, 10, { walls });
+  const later = { "a platform": { height: 2 }, "bare floor": { height: 0 }, "a pit": { height: -20 }, "stairs": { shape: "stairs", height: 5, steps: 4 }, "a pillar as high": { height: 20 } };
+  for ( const [what, area] of Object.entries(later) ) {
+    const field = heightsOf([wall, { ...area, box: [5.1, 2, 3, 5] }], 10, 10, { walls });
+    // The cell nearest to a spot on the wall can be past its edge. That is the wall's too, unless something as high stands there.
+    for ( let x = 4.901; x < ((area.height === 20) ? 5.09 : 5.1); x += 0.011 ) assert.deepEqual(wallAt(field, x, 4), wallAt(alone, x, 4), `beside ${what} at ${x}`);
+    assert.ok(wallAt(field, 5.2, 4) < 1, `${what} itself`);
+  }
+  const post = heightsOf([{ height: 3, box: [4.9, 1, 0.2, 8] }, { height: 20, box: [5.1, 2, 3, 5] }], 10, 10, { walls });
+  assert.ok(wallAt(post, 5.101, 4) < 1, "but the side of something higher belongs to that");
+});
+
 test("what stands close to a wall that blocks sight goes by the ground under it, less so further off", () => {
   const field = heightsOf([{ height: 20, box: [5.2, 2, 2, 2] }, { shape: "stairs", height: 8, steps: 4, box: [2, 6, 2.95, 2] }, { height: -5, box: [5.2, 6, 2, 2] }], 10, 10, { walls: [[5, 1, 5, 9]] });
   assert.equal(field.walled, false);

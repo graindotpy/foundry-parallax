@@ -52,7 +52,7 @@ If Claude gives you a plan as text instead, open the scene's settings, go to the
 - **Show parallax heights**, the mountain button among the Tiles tools on the left, draws the map flat and puts an outline with a name and a height over every raised part (orange) and lowered part (blue). Click it again to go back.
 - The **Parallax** tab in the scene's settings lists the raised and lowered areas. Change a height or remove an area, and the map behind the window shows it straight away. Save to keep it, or close the window to forget it.
 - The same tab has a height for the scene's backdrop, for a map that is a tile over something far below, and a height picture for terrain that is too intricate for outlines.
-- **Door height** on that tab sets one height for all doors with a picture. Leave it empty and each door goes by the walls beside it. Put in 0 to keep them all flat.
+- **Door height** on that tab sets one height for all doors with a picture, each measured from the floor it stands on. Leave it empty and each door goes by the walls beside it. Put in 0 to keep them all flat.
 
 ### Tiles
 

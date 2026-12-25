@@ -657,7 +657,11 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           sheet[i] = (beside || (deep >= 0)) ? own : under;
           sheet[i + 1] = (beside || (deep < 0)) ? outside : own;
           sheet[i + 2] = deep;
-          if ( beside || (deep >= 0) ) sheet[i + 3] = wall ? wall[k] : (blocked && (height > 0)) ? standsBy(blocked.away[i / 4]) : 0;
+          // A sheer side is read from both sides of its outline, and what it shows there belongs to whatever is higher.
+          const higher = own - outside;
+          if ( (deep >= BESIDE) || (beside && ((higher > 0) || (!higher && (deep >= 0)))) ) {
+            sheet[i + 3] = wall ? wall[k] : (blocked && (height > 0)) ? standsBy(blocked.away[i / 4]) : 0;
+          }
         }
       }
     }
