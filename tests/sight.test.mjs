@@ -20,10 +20,10 @@ class RenderTexture {
   destroy() { this.baseTexture = null; }
 }
 
-/** Without a resolution of its own, a filter is as sharp as what is being drawn on. */
+/** PIXI's filters want to be drawn at one pixel to the point, unless they are told otherwise. */
 class Filter {
   static left = Infinity;
-  resolution = null;
+  resolution = 1;
   constructor(vertex, fragment, uniforms = {}) {
     if ( !Filter.left-- ) throw new Error("the graphics card is full");
     this.uniforms = uniforms;
@@ -32,6 +32,9 @@ class Filter {
 
 /** What PIXI is drawing on, or did last: it only finds out that this is gone when it draws the next thing. */
 const target = { current: null };
+
+/** Foundry's own ones are told to be as sharp as what is being drawn on. */
+const coreFilter = () => Object.assign(new Filter(), { resolution: null });
 
 /** Foundry 14 draws light half as sharp as the rest unless its performance mode is Maximum, and finds out how sharp that is as it goes. */
 const lightFilter = () => Object.defineProperty(new Filter(), "resolution", { get: () => (target.current ?? canvas.app.renderer).resolution / 2 });
@@ -54,8 +57,8 @@ function goToScene() {
   const container = (...filters) => Object.assign(new Container(), { filters });
   globalThis.canvas = {
     app: { renderer: { screen: { width: 1600, height: 1000 }, resolution: 2 } }, dimensions: { size: 100, sceneRect: { width: 1000, height: 1000 } },
-    hidden: new Container(), masks: { vision: container(new Filter()) }, visibility: container(new Filter()),
-    effects: { illumination: container(lightFilter()), coloration: container(new Filter()), background: { lighting: container(new Filter()) } }
+    hidden: new Container(), masks: { vision: container(coreFilter()) }, visibility: container(coreFilter()),
+    effects: { illumination: container(lightFilter()), coloration: container(coreFilter()), background: { lighting: container(coreFilter()) } }
   };
   const { masks, visibility, effects } = canvas;
   return [masks.vision, visibility, effects.illumination, effects.coloration, effects.background.lighting];

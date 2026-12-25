@@ -365,9 +365,9 @@ function sightChanges({ children }) {
 }
 
 /**
- * Make the filter for a container. How sharp it is, is left to PIXI: all filters of a container share one texture, which is as
- * fine as the coarsest of them wants. That can't be read from Foundry's own filter here. Below Maximum performance the one for
- * the light goes by what is being drawn on, and before a scene is drawn that can be a picture that Foundry has thrown away.
+ * Make the filter for a container. How sharp it is, is left to Foundry's own filter there: PIXI draws all filters of a container on
+ * one texture, as fine as the coarsest of them wants. Don't read that from the other filter here. Below Maximum performance the one
+ * for the light goes by what is being drawn on, and before a scene is drawn that can be a picture that Foundry has thrown away.
  * @param {object} use
  * @param {PIXI.Container} use.container
  * @param {"seen"|"light"|"tint"|"picture"} use.what    What to correct
@@ -385,6 +385,7 @@ function makeFilter({ container, what, last = false, sight = false }, { seen, ..
     ...from, screenDimensions: [1, 1], visionTexture: seen, hasVision: false, darknessLevelTexture: null, ambientDarkness: [0, 0, 0],
     ambientDaylight: [1, 1, 1], primaryTexture: null, saturation: 0, colorTint: [1, 1, 1]
   });
+  filter.resolution = filter.multisample = null; // Whatever the others want
   if ( sight ) Object.defineProperty(filter, "enabled", { get: () => !!sightChanges(container) });
   const copy = last ? new PIXI.Filter() : null;
   filter.apply = function(manager, input, output, clear) {
