@@ -224,12 +224,24 @@ export function distanceToLine(x, y, [x1, y1], [x2, y2]) {
   return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
 }
 
+/** The spots halfway from the middle of an edge to the nearest of these lines straight across from it, on both sides of the edge. */
+function halfwayAcross([[x1, y1], [x2, y2]], lines) {
+  const x = (x1 + x2) / 2, y = (y1 + y2) / 2, dx = y1 - y2, dy = x2 - x1;
+  const away = lines.map(([[a, b], [c, d]]) => {
+    const turn = (dx * (d - b)) - (dy * (c - a)), along = (((a - x) * dy) - ((b - y) * dx)) / turn;
+    return (along >= 0) && (along <= 1) ? (((a - x) * (d - b)) - ((b - y) * (c - a))) / turn : 0;
+  });
+  return [Math.max(...away.filter(t => t < -1e-9)), Math.min(...away.filter(t => t > 1e-9))].filter(Number.isFinite)
+    .map(t => [x + ((t * dx) / 2), y + ((t * dy) / 2)]);
+}
+
 /** A spot with this much of the most room that there is for a label will do, if it is nearer the middle. */
 const ROOMY = 0.8;
 
 /**
  * A spot well inside a part, for its label: of a grid of spots, those that are about as far from the part's outline and
- * holes as any, and of these the one nearest the middle.
+ * holes as any, and of these the one nearest the middle. What is so thin that the whole grid misses it gets its label
+ * halfway across.
  * @param {[number, number][][]} rings        The part
  * @param {[number, number][][][]} [above]    Parts that may lie on top of it, to keep clear of if there is room
  * @returns {[number, number]}
@@ -241,9 +253,10 @@ export function labelSpot(rings, above = []) {
   const covers = above.filter(part => { const [l, r, t, b] = reach(part); return (l < right) && (r > left) && (t < bottom) && (b > top); });
   const edges = [rings, ...covers].flat().flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
   const isOn = (part, x, y) => part.filter(ring => inRing(ring, x, y)).length === 1;
-  const spots = steps.flatMap(u => steps.map(v => [left + (across * u), top + (down * v)]))
-    .filter(([x, y]) => isOn(rings, x, y) && !covers.some(part => isOn(part, x, y)))
+  const clear = spots => spots.filter(([x, y]) => isOn(rings, x, y) && !covers.some(part => isOn(part, x, y)))
     .map(([x, y]) => ({ at: [x, y], room: Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to))), off: Math.hypot(x - middle[0], y - middle[1]) }));
+  let spots = clear(steps.flatMap(u => steps.map(v => [left + (across * u), top + (down * v)])));
+  if ( !spots.length ) spots = clear(edges.flatMap(edge => halfwayAcross(edge, edges)));
   if ( !spots.length ) return covers.length ? labelSpot(rings) : middle;
   const enough = ROOMY * Math.max(...spots.map(({ room }) => room));
   return spots.filter(({ room }) => room >= enough).reduce((best, spot) => (spot.off < best.off ? spot : best)).at;

@@ -85,6 +85,21 @@ test("a label sits near the middle of a frame, beside its hole", () => {
   }
 });
 
+test("a label sits inside a ring that is very thin for its size", () => {
+  const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  const turn = ring => ring.map(([x, y]) => [(0.8 * x) - (0.6 * y), (0.6 * x) + (0.8 * y)]);
+  const rings = { "a ledge around a pit": [box(0, 0, 32, 32), box(1, 1, 30, 30)], "a turned wall": [turn(box(0, 0, 60, 20)), turn(box(0.2, 0.2, 59.6, 19.6))] };
+  for ( const [name, [outer, hole]] of Object.entries(rings) ) {
+    for ( const part of [[outer, hole], [outer.toReversed(), hole]] ) {
+      const spot = labelSpot(part);
+      assert.ok(inRing(outer, ...spot) && !inRing(hole, ...spot), `${name}: ${spot}`);
+    }
+  }
+  // A lid that leaves only a thin rim of what is under it to be seen.
+  const [x, y] = labelSpot([box(0, 0, 32, 32)], [[box(1, 1, 30, 30)]]);
+  assert.ok(Math.min(x, y, 32 - x, 32 - y) < 1, `on the rim: ${x}, ${y}`);
+});
+
 test("a label keeps clear of what lies on top of its part, if there is room", () => {
   const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
   const [x, y] = labelSpot([square], [[box(4, 4, 4, 4)], [box(20, 20, 2, 2)]]);
