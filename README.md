@@ -161,7 +161,7 @@ a name, and doesn't have to be on screen.
 | | |
 | --- | --- |
 | `read(scene)` | The scene's plan, along with the id, picture, place and elevation of each tile. |
-| `await apply(scene, plan, { replace, dryRun })` | Check a plan and use it. Returns `{ scene, saved, added, changed, removed, tiles, warnings, before }`. `replace: true` also removes the areas and settings that the plan leaves out. `dryRun: true` checks and reports without saving. |
+| `await apply(scene, plan, { replace, dryRun })` | Check a plan and use it. Returns `{ scene, saved, settings, added, changed, removed, tiles, warnings, before }`: which of the scene's own settings changed, which areas were added, changed and removed, which tiles changed, and the plan from before. `replace: true` also removes the areas and settings that the plan leaves out. `dryRun: true` checks and reports without saving. |
 | `showHeights(on)` | Draw everything flat with names and heights over it, or stop doing that (`false`). |
 | `look(x, y, across)` | Put a spot in the middle of the screen, with this many squares from side to side. |
 | `await help()` | This page. |

@@ -103,10 +103,17 @@ test("areas and tiles are added, and the same plan again changes nothing", () =>
   const plan = { areas: [pit], tiles: [{ tile: "chains.webp", shape: "level", height: 30 }] };
   const scene = makeScene();
   const change = changePlan(scene, map, plan);
-  assert.deepEqual(change.report, { added: ["Pit"], changed: [], removed: [], tiles: ["chains.webp"], warnings: [] });
+  assert.deepEqual(change.report, { settings: [], added: ["Pit"], changed: [], removed: [], tiles: ["chains.webp"], warnings: [] });
   assert.deepEqual(change.tiles, [{ _id: "t1", flags: { [MOD]: { shape: "level", height: 30, base: null, slope: null, direction: null } } }]);
   const saved = save(scene, change);
-  assert.deepEqual(changePlan(saved, map, plan), { flags: {}, tiles: [], report: { added: [], changed: [], removed: [], tiles: [], warnings: [] } });
+  assert.deepEqual(changePlan(saved, map, plan), { flags: {}, tiles: [], report: { settings: [], added: [], changed: [], removed: [], tiles: [], warnings: [] } });
+});
+
+test("a change of the scene's own settings is reported too", () => {
+  const scene = makeScene({ areas: [pit], backdrop: -50, white: 30 });
+  const told = (plan, options) => changePlan(scene, map, plan, options).report.settings;
+  assert.deepEqual(told({ backdrop: -50, origin: [1, 1], picture: "heights.webp", areas: [{ name: "Pit", height: -30 }] }), ["origin", "picture"]);
+  assert.deepEqual(told({ areas: [pit] }, { replace: true }), ["backdrop", "white"]);
 });
 
 test("a plan that was read can be sent back as it is", () => {

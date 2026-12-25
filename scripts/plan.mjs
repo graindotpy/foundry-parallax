@@ -338,7 +338,8 @@ function checkKeys(given, known, item, problem) {
  * @param {object} [options]
  * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
  * @returns {{flags: object, tiles: {_id: string, flags: object}[],
- *   report: {added: string[], changed: string[], removed: string[], tiles: string[], warnings: {key: string, data: object}[]}}}
+ *   report: {settings: string[], added: string[], changed: string[], removed: string[], tiles: string[],
+ *     warnings: {key: string, data: object}[]}}}    What to save, and what changes: the scene's own settings, areas and tiles
  * @throws {PlanError}
  */
 export function changePlan(scene, map, plan, { replace = false } = {}) {
@@ -373,7 +374,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   // The areas.
   const before = new Map(savedAreas(saved).map(area => [area.name, area]));
   const after = new Map(replace ? [] : before);
-  const report = { added: [], changed: [], removed: [], tiles: [], warnings: [] };
+  const report = { settings: Object.keys(flags), added: [], changed: [], removed: [], tiles: [], warnings: [] };
   const seen = new Set();
   for ( const given of plan.areas ?? [] ) {
     const name = given?.name;

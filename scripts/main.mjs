@@ -85,8 +85,9 @@ async function save(scene, flags, tiles) {
  * @param {object} [options]
  * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
  * @param {boolean} [options.dryRun=false]     Only check and report, without saving
- * @returns {Promise<{scene: string, saved: boolean, added: string[], changed: string[], removed: string[],
- *   tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to go back to
+ * @returns {Promise<{scene: string, saved: boolean, settings: string[], added: string[], changed: string[],
+ *   removed: string[], tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to
+ *   go back to
  * @throws {Error} With everything that is wrong with the plan, or why it couldn't be saved
  */
 async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
