@@ -231,7 +231,7 @@ try {
   const saveShot = (name, on = page) => on.screenshot({ path: join(SHOTS, `${name}.png`) });
 
   /** Look at the canvas alone, and find the markers on it. */
-  const look = async (view, { on = page, save } = {}) => {
+  const look = async (view, { on = page, save, share } = {}) => {
     await on.evaluate(async ([MOD, view]) => {
       document.body.classList.add("gspx-bare");
       if ( view ) game.modules.get(MOD).api.look(...view);
@@ -240,7 +240,7 @@ try {
     await on.waitForTimeout(150); // Without this, one screenshot in twenty still shows the view from before.
     const png = await on.screenshot();
     if ( save ) writeFileSync(join(SHOTS, `${save}.png`), png);
-    return on.evaluate(async png => { document.body.classList.remove("gspx-bare"); return gspxTest.find(png); }, png.toString("base64"));
+    return on.evaluate(async ([png, share]) => { document.body.classList.remove("gspx-bare"); return gspxTest.find(png, share); }, [png.toString("base64"), share]);
   };
   /** Check that markers are where they should be. A view is a spot and how many squares there are from side to side. */
   const measure = async (name, view, spots, { strength = 1, slack = 2, ...more } = {}) => {
@@ -386,10 +386,15 @@ try {
     await look([10, 3, 22], { save: "1 sides" });
     const wall = await halfway(Array.from({ length: 260 }, (_, i) => [3.6 + (i / 20), 6]));
     check("lines across the top of a wall don't run down its side", Math.max(...wall) - Math.min(...wall) < 8, `from ${Math.min(...wall)} to ${Math.max(...wall)}`);
-    const pillar = await halfway(Array.from({ length: 81 }, (_, i) => around(140 + i)));
+    await look([9.5, 3, 13], { save: "1 sides, pillar" });
+    const pillar = await page.evaluate(() => Array.from({ length: 81 }, (_, i) => {
+      // Between two corners, 15 degrees apart, an edge is a little nearer the middle than they are.
+      const angle = 140 + i, turn = degrees => (degrees * Math.PI) / 180, away = (2 * Math.cos(turn(7.5))) / Math.cos(turn((angle % 15) - 7.5));
+      return gspxTest.brightness(14 + (away * Math.cos(turn(angle))), 3 + (away * Math.sin(turn(angle))), 30);
+    }));
     const jump = Math.max(...pillar.slice(1).map((value, i) => Math.abs(value - pillar[i])));
-    check("the light changes evenly round a pillar with 24 edges", (jump < 5) && (Math.max(...pillar) - Math.min(...pillar) > 20),
-      `from ${Math.min(...pillar)} to ${Math.max(...pillar)}, by at most ${jump} for each degree`);
+    check("the light changes evenly round a pillar with 24 edges", (jump < 3) && (Math.max(...pillar) - Math.min(...pillar) > 20),
+      `from ${Math.min(...pillar).toFixed(1)} to ${Math.max(...pillar).toFixed(1)}, by at most ${jump.toFixed(1)} for each degree`);
     await look([5.025, 11, 8], { save: "1 sides, gap" });
     const gap = await page.evaluate(() => Array.from({ length: 17 }, (_, i) => gspxTest.pixel(5.025, 10.2 + (i / 10))));
     check("a gap of a twentieth of a square between a high and a low block stays open", gap.every(([r, g, b]) => (r < 170) && (g < 60) && (b > 200)), gap[8].join(", "));
@@ -753,7 +758,8 @@ try {
       tokens: [{ name: "GSPX Ghoul", at: [5, 5], src: PICTURES.token }]
     });
     const got = await page.evaluate(async ([MOD, id]) => {
-      const { api } = game.modules.get(MOD), scene = game.scenes.get(id), flags = () => JSON.stringify([scene.flags[MOD] ?? null, scene.tiles.contents[0].flags[MOD] ?? null]);
+      const { api } = game.modules.get(MOD), scene = game.scenes.get(id), chain = scene.tiles.find(tile => tile.texture.src.endsWith("/chain.png"));
+      const flags = () => JSON.stringify([scene.flags[MOD] ?? null, chain.flags[MOD] ?? null]);
       const plan = { areas: [{ name: "Pit", height: -40, box: [4, 4, 3, 3] }], tiles: [{ tile: "chain.png", shape: "level", height: 25 }] };
       const seen = {};
       seen.empty = api.read(id);
@@ -780,11 +786,14 @@ try {
       seen.onScreen = canvas.scene.id === id;
       return seen;
     }, [MOD, other]);
-    check("a scene that isn't on screen can be read: its size, tiles and places", !got.onScreen && (String(got.empty.size) === "20,15") && (String(got.empty.tiles[0].at) === "1,1,3,1") && got.empty.tiles[0].overhead, JSON.stringify(got.empty));
-    const places = got.empty.tiles.map(({ at, rotation = 0 }) => `${at} turned ${rotation}`).join("; ");
-    check("a turned tile is read back where it lies, whether it sits on its middle or its corner", places === "1,1,3,1 turned 0; 6,8,4,2 turned 90; 12,8,4,2 turned 90", places);
+    // Foundry can list the tiles of a scene in any order.
+    const readBack = (plan, picture) => plan.tiles.find(tile => tile.picture === picture);
+    const chain = readBack(got.empty, "chain.png");
+    check("a scene that isn't on screen can be read: its size, tiles and places", !got.onScreen && (String(got.empty.size) === "20,15") && (String(chain.at) === "1,1,3,1") && chain.overhead, JSON.stringify(got.empty));
+    const places = ["rug.png", "rock.png"].map(picture => readBack(got.empty, picture)).map(({ at, rotation = 0 }) => `${at} turned ${rotation}`).join("; ");
+    check("a turned tile is read back where it lies, whether it sits on its middle or its corner", places === "6,8,4,2 turned 90; 12,8,4,2 turned 90", places);
     check("a dry run reports and saves nothing", !got.dry.saved && (got.dry.added.join() === "Pit") && (got.afterDry === "[null,null]"), JSON.stringify([got.dry, got.afterDry]));
-    check("a plan is used, with a warning for the token that stands on lowered floor", got.applied.saved && (got.after.areas[0].height === -40) && (got.after.tiles[0].height === 25) && /GSPX Ghoul stands on Pit/.test(got.applied.warnings[0]), JSON.stringify(got.applied.warnings));
+    check("a plan is used, with a warning for the token that stands on lowered floor", got.applied.saved && (got.after.areas[0].height === -40) && (readBack(got.after, "chain.png").height === 25) && /GSPX Ghoul stands on Pit/.test(got.applied.warnings[0]), JSON.stringify(got.applied.warnings));
     check("every mistake is named at once, and nothing is saved", ["9 x 9", "A: it needs a height", "A: it needs an outline", 'Pit: height can\'t be "deep"', "nope.png: there is no such tile"].every(w => got.mistake.includes(w)) && got.afterMistake, got.mistake);
     check("a plan can change one thing", (got.changed.length === 1) && (got.changed[0].height === -20) && (String(got.changed[0].box) === "4,4,3,3"), JSON.stringify(got.changed));
     check("the plan from before undoes it all", got.undone);
@@ -1020,17 +1029,19 @@ try {
   const isDoor = ([red, green]) => green > red + 5, isMarked = ([red, , blue]) => red > blue + 5; // Doors are cyan, and every mark that is looked at like this is red or orange.
 
   await group("doors", async () => {
+    await page.evaluate(() => { canvas.controls.doors.renderable = false; }); // An icon can lie over a mark.
+    const measureDoors = (name, spots, more) => measure(name, WHOLE, spots, { share: 0.9, ...more });
     const at = height => Object.fromEntries(Object.entries(DOOR_MARKS).map(([colour, [x, y]]) => [colour, [x, y, height]]));
     const pixels = (...spots) => page.evaluate(spots => spots.map(spot => gspxTest.pixel(...spot)), spots);
     await show(await makeScene("Doors", PICTURES.gates, { walls: GATES, plan: { areas: [{ name: "Wall", height: 30, box: POSTS }] } }));
-    await measure("doors with a picture stand up between raised walls, four fifths as high, and one between flat walls is flat", WHOLE, DOOR_MARKS, { save: "10 doors, closed" });
+    await measureDoors("doors with a picture stand up between raised walls, four fifths as high, and one between flat walls is flat", DOOR_MARKS, { save: "10 doors, closed" });
     const [side] = await pixels([2.3, 5.15, 12]);
     check("their sides go down to the floor and are darker", isDoor(side) && (side[2] < 230), side.join());
 
     const half = await moveDoors(1, { stop: true });
     const down = (0.5 - half.red.scale) / 0.05, up = (half.orange.scale - 0.5) / 0.1; // How far these two have come.
     check("(they were stopped on their way)", [down, up].every(part => (part > 0.2) && (part < 0.8)), JSON.stringify(half));
-    await measure("on its way a door leans from where it is by then, and one that sinks into the floor gets lower", WHOLE,
+    await measureDoors("on its way a door leans from where it is by then, and one that sinks into the floor gets lower",
       { magenta: [...half.magenta.at, 24], yellow: [...half.yellow.at, 24], red: [...half.red.at, 24 * (1 - down)] }, { save: "10 doors, on their way" });
     const lifting = await pixels([half.orange.at[0], 5, 24 + (6 * up)], [half.orange.at[0] + 0.2, 5, 24 + (6 * up)]);
     check("one that goes up gets higher", isMarked(lifting[0]) && isDoor(lifting[1]), lifting.join("; "));
@@ -1039,39 +1050,40 @@ try {
     await moveDoors(1);
     const { green } = await look(WHOLE, { save: "10 doors, open" });
     check("a door that slides is gone into the wall", !green, JSON.stringify(green));
-    await measure("open doors stay up", WHOLE, { magenta: [4, 3.5, 24], yellow: [6.5, 5.75, 24], blue: [6, 12.5, 0] });
+    await measureDoors("open doors stay up", { magenta: [4, 3.5, 24], yellow: [6.5, 5.75, 24], blue: [6, 12.5, 0] });
     // Foundry makes these two darker, and the one that goes up see-through and a fifth larger.
     const sunk = await pixels([14.45, 5, 0], [14.7, 5, 0]);
     check("one that sinks into the floor lies flat in it", isMarked(sunk[0]) && isDoor(sunk[1]), sunk.join("; "));
     const [mark, beside, under] = await pixels([18.05, 5, 30], [17.96, 5, 30], [18, 5.18, 10]); // On both sides of the mark's left edge.
     check("one that goes up hangs over its doorway, as high as the walls", isMarked(mark) && isDoor(beside) && (Math.min(...under) > 250), [mark, beside, under].join("; "));
     await moveDoors(0);
-    await measure("closed again they are as they were", WHOLE, DOOR_MARKS);
+    await measureDoors("closed again they are as they were", DOOR_MARKS);
 
     const set = doors => page.evaluate(([MOD, doors]) => game.modules.get(MOD).api.apply(canvas.scene, { doors }), [MOD, doors]);
     await set(12);
-    await measure("a door height in the plan is for every door, also between flat walls", WHOLE, at(12));
+    await measureDoors("a door height in the plan is for every door, also between flat walls", at(12));
     await set(0);
-    await measure("0 keeps them flat", WHOLE, at(0));
+    await measureDoors("0 keeps them flat", at(0));
     const shaders = await page.evaluate(() => [...new Set(canvas.walls.placeables.flatMap(wall => [...wall.doorMeshes].map(mesh => mesh.shader.constructor.name)))].join());
     check("and leaves them to Foundry", shaders === "PrimaryBaseSamplerShader", shaders);
     await set(null);
-    await measure("without a height they go by the walls again", WHOLE, DOOR_MARKS);
+    await measureDoors("without a height they go by the walls again", DOOR_MARKS);
     await setStrength(0);
-    await measure("at strength 0 they are flat", WHOLE, at(0));
+    await measureDoors("at strength 0 they are flat", at(0));
     await setStrength(100);
 
     await door("magenta", wall => { canvas.walls.activate(); wall.object.control(); });
     await page.waitForTimeout(300);
-    await measure("a selected door is flat, in line with its wall", WHOLE, { magenta: at(0).magenta, yellow: DOOR_MARKS.yellow }, { slack: 4 });
+    await measureDoors("a selected door is flat, in line with its wall", { magenta: at(0).magenta, yellow: DOOR_MARKS.yellow }, { slack: 4 });
     await door("magenta", wall => { wall.object.release(); canvas.tokens.activate(); });
     const c = await door("red", async wall => { const { c } = wall; await wall.delete(); return [...c]; });
     await door("blue", async (wall, c) => { await wall.update({ c }); }, c);
     await door("magenta", async wall => { await wall.update({ "animation.type": "slide" }); });
     await door("yellow", async wall => { await wall.update({ door: CONST.WALL_DOOR_TYPES.SECRET }); });
     await page.waitForTimeout(700);
-    await measure("one that is moved there from a flat wall stands up too, one that is made to open in another way stays up, and a secret one is as high as the walls", WHOLE,
+    await measureDoors("one that is moved there from a flat wall stands up too, one that is made to open in another way stays up, and a secret one is as high as the walls",
       { blue: DOOR_MARKS.red, magenta: DOOR_MARKS.magenta, yellow: [6.5, 5, 30] }, { save: "10 doors, a secret one" });
+    await page.evaluate(() => { canvas.controls.doors.renderable = true; });
   });
 
   await group("the height of doors in the scene settings", async () => {
