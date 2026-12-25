@@ -47,7 +47,7 @@ export function checkPlan(plan, scene = plan) {
     _id: scene.id ?? "preview", name: scene.scene ?? "Map", flags: { [MOD]: {} }, tokens: [], foregroundElevation: 0,
     background: { src: scene.map ?? "" }, grid: { size: 1, distance: scene.square ?? 5, units: scene.units ?? "ft" }
   };
-  data.tiles = placed.map(({ tile, picture, at: [x, y, width, height], rotation = 0, elevation, overhead, hidden = false }) => ({
+  data.tiles = placed.map(({ tile = null, picture, at: [x, y, width, height], rotation = 0, elevation, overhead, hidden = false }) => ({
     _id: tile, texture: { src: picture ?? tile }, x, y, width, height, rotation, hidden, flags: {},
     elevation: elevation ?? (overhead ? data.grid.distance * 4 : 0)
   }));
