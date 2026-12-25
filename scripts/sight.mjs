@@ -365,7 +365,9 @@ function sightChanges({ children }) {
 }
 
 /**
- * Make the filter for a container.
+ * Make the filter for a container. How sharp it is, is left to PIXI: all filters of a container share one texture, which is as
+ * fine as the coarsest of them wants. That can't be read from Foundry's own filter here. Below Maximum performance the one for
+ * the light goes by what is being drawn on, and before a scene is drawn that can be a picture that Foundry has thrown away.
  * @param {object} use
  * @param {PIXI.Container} use.container
  * @param {"seen"|"light"|"tint"|"picture"} use.what    What to correct
@@ -377,17 +379,13 @@ function sightChanges({ children }) {
  * @param {[number, number, number]} from.mapPlace    Where the map is on the screen: this changes with the view
  * @param {PIXI.RenderTexture} from.seen    What can be seen, before the tops of walls are added to it. The filter for the
  *   vision mask fills it in and those for the light read it: with the tops in it, a lamp next door would show on them.
- * @param {PIXI.Filter} [beside]    A filter that the container has already. All of them share one texture, as fine as the coarsest wants.
  */
-function makeFilter({ container, what, last = false, sight = false }, { seen, ...from }, beside) {
+function makeFilter({ container, what, last = false, sight = false }, { seen, ...from }) {
   const filter = new PIXI.Filter(FILTER_VERTEX, filterFragment(what), {
     ...from, screenDimensions: [1, 1], visionTexture: seen, hasVision: false, darknessLevelTexture: null, ambientDarkness: [0, 0, 0],
     ambientDaylight: [1, 1, 1], primaryTexture: null, saturation: 0, colorTint: [1, 1, 1]
   });
   if ( sight ) Object.defineProperty(filter, "enabled", { get: () => !!sightChanges(container) });
-  if ( beside ) {
-    for ( const key of ["resolution", "multisample", "autoFit"] ) filter[key] = beside[key];
-  }
   const copy = last ? new PIXI.Filter() : null;
   filter.apply = function(manager, input, output, clear) {
     Object.assign(this.uniforms, {
@@ -453,7 +451,7 @@ function wallsOnGuide(field, currentView) {
 function start(walls, walled) {
   const { wallTexture = null, mapPlace = [0, 0, 1] } = walls ?? {};
   Guide ??= makeGuideClass();
-  const guide = canvas.hidden.addChildAt(new Guide(), 0);
+  const guide = new Guide();
   if ( walls ) guide.addChild(walls.mesh);
   guide.fill = () => [walls, ...active.doors].map(part => part?.fill()).join();
 
@@ -463,10 +461,13 @@ function start(walls, walled) {
 
   const { width, height } = canvas.app.renderer.screen;
   const seen = PIXI.RenderTexture.create({ width, height, resolution: guide.renderTexture.resolution, scaleMode: PIXI.SCALE_MODES.LINEAR });
-  const added = (works ? targets() : []).map(use => {
-    const { container } = use, others = container.filters ?? [], filter = makeFilter(use, { guideTexture: guide.renderTexture, wallTexture, mapPlace, seen }, others[0]);
-    container.filters = use.last ? [...others, filter] : [filter, ...others];
-    const area = container.filterArea;
+  const made = (works ? targets() : []).map(use => ({ ...use, filter: makeFilter(use, { guideTexture: guide.renderTexture, wallTexture, mapPlace, seen }) }));
+
+  // Nothing goes on screen until all of it is there. Half of it would stop every frame from then on, on later scenes too.
+  canvas.hidden.addChildAt(guide, 0);
+  const added = made.map(({ container, filter, last }) => {
+    const others = container.filters ?? [], area = container.filterArea;
+    container.filters = last ? [...others, filter] : [filter, ...others];
     container.filterArea ??= canvas.app.renderer.screen;
     return { container, filter, area };
   });

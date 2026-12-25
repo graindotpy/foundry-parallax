@@ -302,9 +302,10 @@ outer one of its two outlines.
 - `npm test` runs the unit tests in `tests/` (Node 22, no install needed).
 - `node tests/live/run-live.mjs [instance]` runs the live test on Adam-PC's private Foundry instances (FoundryKeeper's
   `tools/live/fk-live.mjs`; instance `px2` by default). It measures on screenshots how far things lean, tries the
-  settings windows and the API, and saves pictures in `live-test/parallax-shots`. `FK_LIVE_HOME` picks the test home, so run
-  it once for Foundry v13 (`live-test`, the default) and once for v14 (`live-test-v14`). Any map in
-  `live-test/parallax-art/<map>` (a `plan.json` and its pictures) is tried as well, with its speed.
+  settings windows and the API, switches scenes at each of Foundry's performance modes, and saves pictures in
+  `live-test/parallax-shots`. `FK_LIVE_HOME` picks the test home, so run it once for Foundry v13 (`live-test`, the default)
+  and once for v14 (`live-test-v14`). Any map in `live-test/parallax-art/<map>` (a `plan.json` and its pictures) is tried as
+  well, with its speed.
 - `scripts/heights.mjs`, `plan.mjs` and `view.mjs` have no Foundry in them, and the tools run on them too.
 
 ## Releases
