@@ -164,7 +164,7 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", reliefSun: "2fv", size: "2fv",
+  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", reliefMap: "1i", reliefSun: "2fv", size: "2fv",
   groundSheet: "2fv", groundScale: "2fv", groundRange: "2fv", groundSides: "2fv", groundSkip: "1i", groundMargin: "1f"
 };
 

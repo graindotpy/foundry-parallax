@@ -117,6 +117,7 @@ export const LOOK = `
   uniform highp float groundMargin;    // how much more than the picture something on the map has to lean to hide it
   uniform highp vec2 reliefSun;        // the way that light goes, across and down the sheet: to the bottom right of the screen
   uniform bool reliefEndless;          // does the picture go on past its edges?
+  uniform bool reliefMap;              // is it the map, instead of a picture that ends at its outline?
   in highp vec2 vPixel;
   in highp vec2 vPicture;
 
@@ -190,8 +191,8 @@ export const LOOK = `
       seen.into = seen.solid * inwards(seen.at);
       highp mat2 cells = inPicture();
       seen.outline = seen.at - (cells * (depth * seen.into));
-      // Right at the outline the picture is half of what lies in front of the side, so take the colour from just behind it.
-      if ( rim ) seen.at += cells * ((behind - depth) * seen.into);
+      // Right at the outline the map is half of what lies in front of the side, so take the colour from just behind it.
+      if ( rim && reliefMap ) seen.at += cells * ((behind - depth) * seen.into);
       highp float facing = dot(seen.into, reliefSun), up = -foot / max(0.00001, top - foot);
       seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
     }
@@ -270,6 +271,11 @@ export const FRAGMENT = `
   /** The colour of what look() found. */
   vec4 colourOf(Seen seen, highp vec2 artDx, highp vec2 artDy) {
     vec4 colour = artAt(seen.at, artDx, artDy);
+    if ( !reliefMap && (seen.into != vec2(0.0)) && (seen.side < 1.0) && (colour.a > 0.0) ) {
+      // The picture of a block is half see-through right at its outline, but its top is as solid there as just behind that.
+      highp vec2 behind = seen.outline + (inPicture() * (reliefSides.y * seen.into));
+      colour *= max(1.0, artAt(behind, artDx, artDy).a / colour.a);
+    }
     return (seen.side > 0.0) ? mix(colour, sideColour(seen, artDx, artDy), seen.side) : colour;
   }
 
@@ -313,6 +319,7 @@ const UNIFORMS = {
   reliefSides: [0, 0],
   reliefSkip: false,
   reliefEndless: false,
+  reliefMap: false,
   reliefSun: [0, 0],
   groundHeights: null,
   groundNear: null,

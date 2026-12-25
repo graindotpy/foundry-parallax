@@ -183,6 +183,7 @@ export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]
     reliefClip: clip,
     reliefSun: (piece.follows ? [1, 1] : [(ax + ay) / across, (bx + by) / down]).map(value => value * Math.SQRT1_2),
     reliefEndless: piece.endless,
+    reliefMap: piece.follows,
     ...(ground ? { ...sheetValues("ground", ground), groundMargin: perUnit * ground.margin } : { groundRange: [-1, -1] }) // Lower than anything.
   };
 }
