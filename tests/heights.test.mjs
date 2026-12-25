@@ -183,6 +183,22 @@ test("stairs can climb, stand on something, and have steps of their own", () => 
   assert.equal(at(6.03, 3), 0);
 });
 
+test("stairs without a base stand on what lies underneath, and not on their own steps or on what is beside them", () => {
+  const under = {
+    "a dais": [[{ height: 10, box: [1, 1, 5, 6] }]], "ground from a picture": [[], { ground: (cols, rows) => new Float32Array(cols * rows).fill(10) }],
+    "a pit": [[{ height: -20, box: [1, 1, 5, 6] }], {}, -20], "the floor, beside a wall": [[{ height: 40, box: [1, 1, 1, 6] }], {}, 0]
+  };
+  for ( const [name, [areas, more, foot = 10]] of Object.entries(under) ) {
+    const { at } = heightsOf([...areas, { shape: "stairs", height: foot + 7, climb: 2, steps: 4, box: [2, 2, 3, 4] }], 10, 10, more);
+    for ( const [n, front] of [6, 5, 4, 3].entries() ) {
+      // Steps of 5 high, at half a foot above each other.
+      for ( const x of [2.005, 3.5] ) for ( const back of [0.1, 0.9] ) {
+        near(at(x, front - back), foot + (0.5 * (n + 1)) + (5 * (1 - back)), 0.3, `${name}: step ${n + 1}, ${back} from its front, at ${x}`);
+      }
+    }
+  }
+});
+
 test("a curved step is as high all along its front", () => {
   // Rings that go on under each other, as they come out of a drawing program.
   const { at } = heightsOf([{ shape: "stairs", height: 5, circle: [[5, 5, 4], [5, 5, 3], [5, 5, 2]] }]);

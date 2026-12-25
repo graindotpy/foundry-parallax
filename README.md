@@ -90,7 +90,8 @@ pictures.
   along its edge shows its sides only to a Gamemaster.
 - **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
   floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
-  them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.
+  them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty. List them after what they
+  stand on, and before the walls beside them.
 - A drawing lies flat on top of the map, so one that covers a raised thing covers its sides for everybody.
 
 ## The plan
@@ -130,7 +131,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `shape` | `level` (if left out): all of it at one height, with sheer sides. `rooted`: its outline stays on the ground and it rises, or sinks, to its middle. `leaning`: one end is on the ground and it rises evenly to the other end. `stairs`: a flight of steps, each with a raised front and its back on the ground. |
 | `height` | The height of its highest (or deepest) part. For `stairs`, the front of the highest step. |
 | `outline`, `circle`, `box` | Where it is: points `[across, down]`, or `[across, down, radius]`, or `[across, down, width, height]`. Each can also be a list of several, and an outline inside another one is a hole. For `stairs` they are the steps, from the lowest up; one may go on under the next. |
-| `base` | `rooted`, `leaning` and `stairs`: the height of its foot. If left out, it stands on whatever lies underneath (`stairs`: on the floor). |
+| `base` | `rooted`, `leaning` and `stairs`: the height of its foot. If left out, it stands on whatever lies underneath. |
 | `slope` | `rooted`: how many squares in from its outline it reaches its full height. If left out, it rises all the way to the middle. |
 | `direction` | `leaning`: which way its raised end points. `stairs`: which way they go up. 0 is the top of the map, 90 the right side. |
 | `steps` | `stairs`: how many steps to cut one outline into. |

@@ -41,6 +41,9 @@ test("mistakes are put into words", () => {
   const { plan: left, warnings } = checkPlan({ ...plan, tiles: wrong.tiles });
   assert.deepEqual(left.tiles, []);
   assert.match(warnings[0], /nowhere\.webp: left out/);
+  const { warnings: [low], report } = checkPlan({ size: [30, 20], areas: [{ name: "Stairs", shape: "stairs", height: 5, climb: 10, box: [3, 3, 5, 4] }] });
+  assert.match(low, /^Stairs: .* 10, .* 5 /);
+  assert.deepEqual(Object.keys(report), ["added", "changed", "removed", "tiles"], "what changes, without the warnings");
 });
 
 test("the page holds everything it needs", () => {

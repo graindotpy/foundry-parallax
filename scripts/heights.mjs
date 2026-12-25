@@ -386,6 +386,27 @@ function wallCells(depth, w, h, away, cell) {
 const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
 
 /**
+ * What a step stands on right beside its outline. A sheer side is read from both sides of its outline, and there can be a
+ * wall beside the stairs, so that goes by the nearest cells of the step itself.
+ * @param {Float32Array} depth    From depthInside
+ * @param {number} w
+ * @param {number} h
+ * @param {number} x              The cell beside the step
+ * @param {number} y
+ * @param {(x: number, y: number) => number} foot    What a cell of the step stands on
+ * @returns {number|null}         Null if there are none, in a step that is thinner than a cell
+ */
+function footBeside(depth, w, h, x, y, foot) {
+  let sum = 0, count = 0;
+  for ( let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++ ) {
+    for ( let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++ ) {
+      if ( depth[(v * w) + u] >= 0 ) { sum += foot(u, v); count++; }
+    }
+  }
+  return count ? sum / count : null;
+}
+
+/**
  * Work out the height of every spot on a map. A later area lies on top of the earlier ones.
  *
  * A cell of the sheet has four values: the height inside the nearest sheer side, the height outside it, how deep inside it
@@ -415,6 +436,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
   let walled = false;
   const inCells = part => part.map(ring => ring.map(([x, y]) => [(x + origin[0]) * cells, (y + origin[1]) * cells]));
   for ( const { shape, height, base, slope, direction, climb = 0, parts } of areas ) {
+    // Stairs without a base stand on what was there before them, which each step covers for the ones after it.
+    const covered = ((shape === "stairs") && (base === undefined)) ? new Float32Array(cols * rows).fill(NaN) : null;
     for ( const [n, part] of parts.entries() ) {
       const rings = inCells(part);
       const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]);
@@ -436,8 +459,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           : (shape === "stairs") ? stepRise(solid, w, h, direction)
           : rootedRise(edgeDistance(solid, w, h, { ...cell, open }), { slope });
       }
-      // The heights of a step's back and front, which don't depend on the steps below it.
-      const step = (shape === "stairs") ? { back: (base ?? 0) + ((climb * (n + 1)) / parts.length), rise: height - (base ?? 0) - climb } : null;
+      const climbed = (climb * (n + 1)) / parts.length;
+      const foot = (x, y) => { const i = ((top + y) * cols) + left + x; return Number.isNaN(covered[i]) ? heightOf(sheet, 4 * i) : covered[i]; };
 
       const wall = (away && (shape === "level") && (height > 0)) ? wallCells(depth, w, h, (x, y) => away[((top + y) * cols) + left + x], cell) : null;
       walled ||= !!wall;
@@ -455,8 +478,10 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           const beside = Math.abs(deep) < BESIDE;
           if ( (deep < 0) && !beside && (Math.abs(sheet[i + 2]) < BESIDE) ) continue; // Another side is nearer.
           // What lies underneath here, and just outside the outline? That can be on the far side of an earlier area's side.
-          const under = heightOf(sheet, i), from = base ?? under;
-          const own = step ? step.back + (step.rise * rise[k]) : from + ((height - from) * (rise ? rise[k] : 1));
+          const under = heightOf(sheet, i);
+          const from = base ?? (covered && ((deep >= 0) ? foot(x, y) : footBeside(depth, w, h, x, y, foot))) ?? under;
+          const own = from + climbed + ((height - from - climb) * (rise ? rise[k] : 1));
+          if ( covered && (deep >= 0) ) covered[i / 4] = from;
           const shared = (deep >= 0) && (Math.abs(sheet[i + 2]) < deep + 0.5);
           const outside = shared ? sheet[i + (sheet[i + 2] < 0 ? 0 : 1)] : under;
           sheet[i] = (beside || (deep >= 0)) ? own : under;

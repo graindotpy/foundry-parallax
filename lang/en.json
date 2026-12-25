@@ -45,7 +45,8 @@
     "White": { "Label": "White is at", "Hint": "The height of the white parts of the height picture." },
     "Black": { "Label": "Black is at", "Hint": "The height of the black parts." },
     "Warning": {
-      "TokenOnArea": "{token} stands on {area}. Tokens stay flat, so that floor will seem to slide under them."
+      "TokenOnArea": "{token} stands on {area}. Tokens stay flat, so that floor will seem to slide under them.",
+      "LowStairs": "{area}: the floor at the top of these stairs is at {top}, so with a height of {height} their steps slope the wrong way."
     },
     "Problem": {
       "Refused": "The parallax plan for {scene} was not used, and nothing has changed:",

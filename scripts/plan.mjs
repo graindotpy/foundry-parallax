@@ -8,7 +8,7 @@
  *
  * There are no Foundry globals here, so it can be unit tested and used by the preview tool.
  */
-import { inRing, splitParts } from "./heights.mjs";
+import { inRing, labelSpot, splitParts } from "./heights.mjs";
 
 export const MOD = "grainserver-parallax";
 
@@ -445,14 +445,21 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     report.tiles.push(fileName(tile.texture.src));
   }
 
-  // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   const shapes = areas.map(readArea);
+  const holds = (x, y) => area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1);
+  // The floor at the top of stairs that hold this spot. Without a base they stand on what is listed before them.
+  const topOf = (stairs, x, y) => round((stairs.base ?? shapes.slice(0, shapes.indexOf(stairs)).findLast(holds(x, y))?.height ?? 0) + (stairs.climb ?? 0));
+
+  // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   for ( const token of scene.tokens ?? [] ) {
     const x = ((token.x - map.x) / scene.grid.size) + (token.width / 2) - origin[0];
     const y = ((token.y - map.y) / scene.grid.size) + (token.height / 2) - origin[1];
-    const under = shapes.filter(area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1)).at(-1);
-    const height = (under?.shape === "stairs") ? (under.base ?? 0) + (under.climb ?? 0) : under?.height;
+    const under = shapes.findLast(holds(x, y)), height = (under?.shape === "stairs") ? topOf(under, x, y) : under?.height;
     if ( Math.abs(height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
+  }
+  for ( const stairs of shapes.filter(area => area?.shape === "stairs") ) {
+    const { name, height } = stairs, top = topOf(stairs, ...labelSpot(stairs.parts[0]));
+    if ( height < top ) report.warnings.push({ key: "LowStairs", data: { area: name, height, top } });
   }
 
   return { flags, tiles: updates, report };

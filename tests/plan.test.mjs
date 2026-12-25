@@ -234,8 +234,21 @@ test("a flight of stairs keeps its own settings, and only areas can be one", () 
 
 test("a token on stairs only gives a warning if they climb far", () => {
   const tokens = [{ name: "Ghoul", x: 700, y: 700, width: 1, height: 1 }], outline = pit.outline;
-  const warned = climb => changePlan(makeScene({}, { tokens }), map, { areas: [{ name: "Stairs", shape: "stairs", height: climb + 5, climb, outline }] }).report.warnings.length;
+  const warned = (climb, ...below) => changePlan(makeScene({}, { tokens }), map, { areas: [...below, { name: "Stairs", shape: "stairs", height: climb + 15, climb, outline }] }).report.warnings.length;
   assert.deepEqual([warned(0), warned(5), warned(10)], [0, 0, 1]);
+  assert.deepEqual([warned(0, { ...pit, height: 5 }), warned(0, { ...pit, height: 10 })], [0, 1], "or stand on something high");
+});
+
+test("stairs that are lower than the floor at their top give a warning", () => {
+  const stairs = { name: "Stairs", shape: "stairs", height: 8, box: [2, 2, 2, 2] }, dais = { name: "Dais", height: 10, box: [1, 1, 6, 6] };
+  const warnings = areas => changePlan(makeScene(), map, { areas }).report.warnings;
+  const low = (top, height = 8) => [{ key: "LowStairs", data: { area: "Stairs", height, top } }];
+  assert.deepEqual(warnings([{ ...stairs, climb: 9 }]), low(9));
+  assert.deepEqual(warnings([{ ...stairs, base: 5, climb: 4 }]), low(9));
+  assert.deepEqual(warnings([dais, stairs]), low(10), "on a dais");
+  assert.deepEqual(warnings([{ ...stairs, height: -5 }]), low(0, -5));
+  assert.deepEqual(warnings([{ ...stairs, climb: 8 }]), [], "steps that are level, each higher than the one before");
+  assert.deepEqual(warnings([stairs, dais]), [], "what is listed later lies on top of them");
 });
 
 test("floor tiles follow the map, and overhead tiles stay flat unless they are told otherwise", () => {
@@ -273,6 +286,7 @@ test("every string the code uses is in the language file", () => {
     ...[...code.matchAll(/["`]GSPX\.([\w.]+)["`]/g)].map(match => match[1]),
     ...[...code.matchAll(/\b(?:say|button)\("([\w.]+)"/g)].map(match => match[1]),
     ...[...code.matchAll(/\bproblem\((?:\([^)]*\) \? )?"(\w+)"/g)].map(match => `Problem.${match[1]}`),
+    ...[...code.matchAll(/warnings\.push\({ key: "(\w+)"/g)].map(match => `Warning.${match[1]}`),
     ...["outline", "circle", "box"].map(key => `Problem.Bad.${key}`),
     ...["auto", "flat", "level", "rooted", "leaning", "stairs"].map(shape => `Shape.${shape}`)
   ];
