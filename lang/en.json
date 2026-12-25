@@ -61,6 +61,7 @@
       "SameName": "{item}: two areas have this name.",
       "NoSuchArea": "{item}: there is no such area to remove. The map has {areas}.",
       "NoSuchTile": "{item}: there is no such tile. Use a tile's id or the file name of its picture: {tiles}.",
+      "SameTile": "{item}: the plan has this tile more than once, with different settings. Use ids to tell tiles with the same picture apart.",
       "Shape": "{item}: there is no shape called {shape}. It can be {shapes}.",
       "Number": "{item}: {key} can't be {value}.",
       "Size": "{item}: size must be two numbers, squares across and squares down, not {value}.",

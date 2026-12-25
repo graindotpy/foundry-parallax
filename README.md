@@ -140,7 +140,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 
 | For a tile | |
 | --- | --- |
-| `tile` | Its id, or the file name of its picture, which stands for every tile with that picture. |
+| `tile` | Its id, or the file name of its picture, which stands for every tile with that picture. In a plan that is only for a preview any name will do for an id, along with the file name in `picture`. |
 | `shape` | `auto` (how every tile starts): a tile on the floor follows the heights of the map and an overhead one is flat. `flat`: it never moves. Or `level`, `rooted` or `leaning`, going by the outline of what is in its picture. |
 | `height`, `base`, `slope`, `direction` | As for an area, but a `leaning` tile's direction goes by its picture: 0 is the top of the picture. `base` starts at 0. |
 | `at`, `overhead`, `rotation`, `picture` | Where and what it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |

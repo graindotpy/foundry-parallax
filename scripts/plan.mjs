@@ -419,6 +419,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   // The tiles.
   const tiles = Array.from(scene.tiles);
   const planned = new Map(tiles.map(tile => [tile, replace ? { shape: "auto" } : describeTile(tile)]));
+  const told = new Map();
   for ( const given of plan.tiles ?? [] ) {
     const wanted = given?.tile;
     const found = tiles.filter(tile => (tile._id === wanted) || [fileName(tile.texture.src), tile.texture.src].includes(wanted));
@@ -428,6 +429,8 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     }
     checkKeys(given, [...TILE_KEYS, ...TILE_NOTES], wanted, problem);
     const settings = Object.fromEntries(TILE_KEYS.slice(1).filter(key => given[key] !== undefined).map(key => [key, given[key]]));
+    if ( told.has(wanted) && (told.get(wanted) !== JSON.stringify(settings)) ) problem("SameTile", { item: wanted });
+    told.set(wanted, JSON.stringify(settings));
     for ( const tile of found ) {
       const next = { ...planned.get(tile), ...settings };
       planned.set(tile, next);

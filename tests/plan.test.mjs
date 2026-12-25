@@ -206,6 +206,9 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ tiles: [{ tile: "chain.webp", shape: "level", height: 5 }] }), ["NoSuchTile"]);
   assert.deepEqual([undefined, null].flatMap(height => problems({ tiles: [{ tile: "t1", shape: "level", height }] })), ["NoHeight", "NoHeight"]);
   assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "auto", slope: 1 }] }), ["NotForShape"]);
+  const rug = { tile: "rug.webp", shape: "level", height: 5 };
+  assert.deepEqual(problems({ tiles: [rug, { ...rug, height: 10 }] }), ["SameTile"]);
+  assert.deepEqual(problems({ tiles: [rug, { ...rug, at: [1, 1, 2, 2] }, { tile: "t2", height: 10 }] }), []);
 });
 
 test("a setting that a shape has no use for is refused with the shapes that do, of those that the thing can have", () => {
