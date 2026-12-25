@@ -114,6 +114,12 @@ const PICTURES = {
   storm: picture("storm", 20, 15, "grey", [mark("magenta", 15, 4, 0.6)]),
   // White where the slopes of the cliffs below are, and all round the thin wall.
   cliffs: picture("cliffs", 20, 15, "grey", [["white", "box", 14.9, 5.4, 4.2, 4.2], ["purple", "box", 15.15, 5.65, 3.7, 3.7], ["white", "box", 12.9, 0.9, 0.3, 3.2]]),
+  // A wall with a black line across it every half square, two blocks a hair apart with a purple floor between them, a purple block
+  // that ends at one of those, and a pillar.
+  sides: picture("sides", 20, 15, "grey", [
+    ["white", "box", 3, 6, 14, 1], ...Array.from({ length: 27 }, (_, i) => ["black", "box", 3.5 + (i / 2), 6, 0.05, 1]),
+    ["white", "box", 3, 10, 4.05, 2], ["purple", "box", 5, 9.9, 0.05, 2.2], ["purple", "box", 1, 10.5, 2, 1.5], ["white", "disc", 14, 3, 2]
+  ]),
   cliff: picture("cliff", 4, 4, "white", [["purple", "box", 0.15, 0.15, 3.7, 3.7]]),
   island: picture("island", 12, 9, "white", [["clear", "box", 8, 0, 4, 4], mark("cyan", 2, 6)]),
   rug: picture("rug", 2, 2, "clear", [["white", "box", 0.2, 0.2, 1.6, 1.6], mark("magenta", 1, 1)]),
@@ -290,7 +296,7 @@ try {
     const side = await page.evaluate(() => [[18.1, 60], [17.96, 60], [18.04, 0], [17.96, 0]].map(([x, height]) => gspxTest.pixel(x, 7.5, height)[0]));
     const [top, high, low, ground] = side;
     check("a sheer side is sharp at its top and at its foot, and has the colour of the block and not of the line around it, darker towards the foot",
-      (top > 250) && (Math.abs(high - 196) < 15) && (Math.abs(low - 152) < 15) && (ground < 125), side.join(", "));
+      (top > 250) && (Math.abs(high - 206) < 15) && (Math.abs(low - 159) < 15) && (ground < 125), side.join(", "));
     await setStrength(200);
     await measure("at 200% everything leans twice as far", WHOLE, spots, { strength: 2, slack: 3 });
     await setStrength(0);
@@ -325,6 +331,34 @@ try {
     const tile = canvas.tiles.placeables.find(t => t.document.texture.src.endsWith(`/${file}`));
     return new Function("tile", "args", `return (${source})(tile, ...args)`)(tile, args);
   }, [file, run.toString(), args]);
+  await group("sheer sides", async () => {
+    const around = angle => [14 + (2 * Math.cos((angle * Math.PI) / 180)), 3 + (2 * Math.sin((angle * Math.PI) / 180))];
+    await show(await makeScene("Sides", PICTURES.sides, {
+      plan: {
+        areas: [
+          { name: "Wall", height: 60, box: [3, 6, 14, 1] }, { name: "Block", height: 60, box: [3, 10, 2, 2] },
+          { name: "Low blocks", height: 20, box: [[5.05, 10, 2, 2], [1, 10.5, 2, 1.5]] }, { name: "Pillar", height: 60, outline: Array.from({ length: 24 }, (_, i) => around(15 * i)) }
+        ]
+      }
+    }));
+    /** How bright these spots are halfway up a side. */
+    const halfway = spots => page.evaluate(spots => spots.map(([x, y]) => gspxTest.pixel(x, y, 30)[0]), spots);
+    await look([10, 3, 22], { save: "1 sides" });
+    const wall = await halfway(Array.from({ length: 260 }, (_, i) => [3.6 + (i / 20), 6]));
+    check("lines across the top of a wall don't run down its side", Math.max(...wall) - Math.min(...wall) < 8, `from ${Math.min(...wall)} to ${Math.max(...wall)}`);
+    const pillar = await halfway(Array.from({ length: 81 }, (_, i) => around(140 + i)));
+    const jump = Math.max(...pillar.slice(1).map((value, i) => Math.abs(value - pillar[i])));
+    check("the light changes evenly round a pillar with 24 edges", (jump < 5) && (Math.max(...pillar) - Math.min(...pillar) > 20),
+      `from ${Math.min(...pillar)} to ${Math.max(...pillar)}, by at most ${jump} for each degree`);
+    await look([5.025, 11, 8], { save: "1 sides, gap" });
+    const gap = await page.evaluate(() => Array.from({ length: 17 }, (_, i) => gspxTest.pixel(5.025, 10.2 + (i / 10))));
+    check("a gap of a twentieth of a square between a high and a low block stays open", gap.every(([r, g, b]) => (r < 170) && (g < 60) && (b > 200)), gap[8].join(", "));
+    await look([2, 9, 8], { save: "1 sides, end" });
+    const [middle, end] = await page.evaluate(() => [2, 2.97].map(x => gspxTest.pixel(x, 10.5, 10)));
+    check("the side of a low block keeps its colour right up to the high one that it ends at", middle.every((value, i) => Math.abs(value - end[i]) < 10),
+      `${middle.join(", ")} and ${end.join(", ")}`);
+  });
+
   let tiles;
   await group("tiles", async () => {
     // A moving picture too, made here because Foundry's own ones have no markers.

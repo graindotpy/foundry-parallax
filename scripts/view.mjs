@@ -18,8 +18,9 @@ export const LEAN = 0.1;
 export const DEEPEST = -0.9;
 
 /**
- * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. This is about
- * half the width of a drawn line.
+ * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. The floor less
+ * than one and a half times this far from its foot is that of a little further out. This is about half the width of a drawn
+ * line.
  */
 const BEHIND = 0.02;
 
@@ -183,7 +184,6 @@ export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]
     reliefClip: clip,
     reliefSun: (piece.follows ? [1, 1] : [(ax + ay) / across, (bx + by) / down]).map(value => value * Math.SQRT1_2),
     reliefEndless: piece.endless,
-    reliefMap: piece.follows,
     ...(ground ? { ...sheetValues("ground", ground), groundMargin: perUnit * ground.margin } : { groundRange: [-1, -1] }) // Lower than anything.
   };
 }

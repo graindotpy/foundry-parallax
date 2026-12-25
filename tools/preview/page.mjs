@@ -2,9 +2,11 @@
  * The script of the preview page. tools/preview.mjs puts it in the page along with the module's own scripts, the plan
  * and the pictures.
  */
-import { blockHeights, greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
+import {
+  blockHeights, greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats
+} from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
-import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
+import { FRAGMENT, PAINT_FRAGMENTS, PAINT_VERTEX, VERTEX } from "../../scripts/shader.mjs";
 import { LEAN, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
@@ -29,7 +31,7 @@ let show = "parallax", strength = 1, touched = false, changed = true;
 /*  Pictures and heights                        */
 /* -------------------------------------------- */
 
-function makeProgram() {
+function makeProgram(vertex, fragment) {
   const program = gl.createProgram();
   const add = (type, source) => {
     const shader = gl.createShader(type);
@@ -38,23 +40,26 @@ function makeProgram() {
     if ( !gl.getShaderParameter(shader, gl.COMPILE_STATUS) ) throw new Error(gl.getShaderInfoLog(shader));
     gl.attachShader(program, shader);
   };
-  add(gl.VERTEX_SHADER, `${VERTEX}
+  add(gl.VERTEX_SHADER, vertex);
+  add(gl.FRAGMENT_SHADER, fragment);
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  return program;
+}
+
+/** What the pictures are drawn with. */
+const PICTURE_SHADERS = [`${VERTEX}
     uniform vec2 size;
     out vec2 vUvs;
     void main() {
       vec2 at;
       _main(at, vUvs);
       gl_Position = vec4(((at / size) * vec2(2.0, -2.0)) + vec2(-1.0, 1.0), 0.0, 1.0);
-    }`);
-  add(gl.FRAGMENT_SHADER, `in vec2 vUvs;
+    }`, `in vec2 vUvs;
     uniform sampler2D sampler;
     ${FRAGMENT}
     out vec4 colour;
-    void main() { colour = relief(); }`);
-  gl.linkProgram(program);
-  gl.useProgram(program);
-  return program;
-}
+    void main() { colour = relief(); }`];
 
 function makeTexture(filter, fill) {
   const texture = gl.createTexture();
@@ -70,7 +75,12 @@ function makeTexture(filter, fill) {
 const numbersTexture = (numbers, cols, rows, inside, format, filter) => makeTexture(filter, () => {
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.texImage2D(gl.TEXTURE_2D, 0, inside, cols, rows, 0, format, gl.HALF_FLOAT, toHalfFloats(numbers));
+  gl.texImage2D(gl.TEXTURE_2D, 0, inside, cols, rows, 0, format, gl.HALF_FLOAT, (numbers instanceof Uint16Array) ? numbers : toHalfFloats(numbers));
+});
+
+const colourTexture = (colours, cols, rows) => makeTexture(gl.LINEAR, () => {
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, colours);
 });
 
 const pictureTexture = image => makeTexture(gl.LINEAR, () => {
@@ -79,6 +89,34 @@ const pictureTexture = image => makeTexture(gl.LINEAR, () => {
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 });
+
+/** Fill in a program's values, and the textures that it reads. */
+function fill(program, values, textures) {
+  for ( const [name, value] of Object.entries(values) ) gl[`uniform${KINDS[name]}`](gl.getUniformLocation(program, name), value);
+  for ( const [i, [name, texture]] of Object.entries(textures).entries() ) {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.uniform1i(gl.getUniformLocation(program, name), i);
+  }
+}
+
+/** Work out the colours of a picture's sheer sides. */
+function paintSides({ piece, texture, maps }, { cols, rows }) {
+  const [across, down] = [0, 1].map(i => Math.ceil(Math.hypot(piece.sheet[2 + (2 * i)] * cols, piece.sheet[3 + (2 * i)] * rows)));
+  const frame = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+  gl.viewport(0, 0, across, down);
+  for ( const fragment of PAINT_FRAGMENTS ) {
+    const program = makeProgram(PAINT_VERTEX, fragment);
+    const paint = makeTexture(gl.LINEAR, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, across, down));
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, paint, 0);
+    fill(program, { reliefArt: [0, 0, 1, 0, 0, 1], reliefSheet: piece.sheet, reliefSides: piece.sides }, { sampler: texture, ...maps });
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    texture = paint;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return texture;
+}
 
 /** Draw a picture at another size. */
 function resize(image, cols, rows) {
@@ -113,42 +151,49 @@ function cornersOf([x, y, width, height], rotation = 0) {
 /** Get everything ready to draw, from the bottom up. */
 function makeLayers() {
   const images = findPictures();
-  const white = numbersTexture([1], 1, 1, gl.R16F, gl.RED, gl.NEAREST);
+  const white = numbersTexture([1], 1, 1, gl.R16F, gl.RED, gl.NEAREST), none = colourTexture(new Uint8Array([128, 128, 0, 0]), 1, 1);
 
   // The heights of the map.
   const grey = images[fileName(settings.picture)];
   const ground = grey && ((cols, rows) => greyHeights(readPixels(grey, cols, rows), settings.black, settings.white));
   const field = mapHeights({ across: ACROSS, down: DOWN, areas: settings.areas, origin: settings.origin, ground });
   const near = nearbyHeights(field, (2 * LEAN) / plan.square);
-  const heights = numbersTexture(field.sheet, field.cols, field.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR);
-  const nearby = numbersTexture(near.range, near.cols, near.rows, gl.RG16F, gl.RG, gl.NEAREST);
+  const onCard = map => ({
+    reliefHeights: numbersTexture(sheetForCard(map), map.cols, map.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR),
+    reliefFaces: colourTexture(map.faces, map.cols, map.rows),
+    reliefLayers: numbersTexture(map.layers.numbers, map.layers.cols, map.layers.rows, gl.RG16F, gl.RG, gl.LINEAR)
+  });
+  const ofMap = { ...onCard(field), reliefNear: numbersTexture(near.range, near.cols, near.rows, gl.RG16F, gl.RG, gl.NEAREST) };
 
   const layer = (picture, at, rotation, given) => {
     const corners = cornersOf(at, rotation), image = images[picture], cutOff = liesOnMap(corners, EDGES, 0.02);
-    const made = { corners, cutOff, texture: pictureTexture(image), near: white, heights: white };
+    const made = { corners, cutOff, texture: pictureTexture(image), maps: { reliefHeights: white, reliefNear: white, reliefFaces: none, reliefLayers: white, reliefPaint: none } };
     if ( given?.shape === "auto" ) {
       const sheet = placeOnSheet(field, corners);
-      if ( liesNearHeights(near, sheet) ) return { ...made, piece: followingPiece(field, sheet), near: nearby, heights };
+      if ( liesNearHeights(near, sheet) ) {
+        const follows = { ...made, piece: followingPiece(field, sheet), maps: ofMap };
+        return { ...follows, maps: { ...ofMap, reliefPaint: paintSides(follows, field) } };
+      }
     }
     if ( !given || (given.shape === "auto") ) return { ...made, piece: standingPiece({ shape: "level", height: 0 }) };
     if ( (given.shape !== "backdrop") && (field.low || field.high) ) {
-      made.ground = { piece: groundPiece(field, placeOnSheet(field, corners), plan.square), near: nearby, heights };
+      made.ground = groundPiece(field, placeOnSheet(field, corners), plan.square);
+      for ( const name of ["Heights", "Near", "Faces", "Layers"] ) made.maps[`ground${name}`] = ofMap[`relief${name}`];
     }
-    let block;
     if ( ["rooted", "leaning", "block"].includes(given.shape) ) {
       const scale = Math.min(1, TILE_CELLS / Math.max(image.width, image.height)), [, , across, down] = at;
       const cols = Math.ceil(image.width * scale), rows = Math.ceil(image.height * scale), pixels = readPixels(image, cols, rows);
       const alpha = Uint8Array.from({ length: cols * rows }, (_, i) => pixels[(4 * i) + 3]);
       if ( given.shape === "block" ) {
-        block = blockHeights(alpha, cols, rows, { across, down });
-        made.heights = numbersTexture(block.sheet, block.cols, block.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR);
+        const block = blockHeights(alpha, cols, rows, { across, down }), stands = { ...made, piece: standingPiece(given, block) };
+        Object.assign(stands.maps, onCard(block));
+        stands.maps.reliefPaint = paintSides(stands, block);
+        return stands;
       }
-      else {
-        const rise = tileRise(alpha.map(value => value >> 7), cols, rows, { ...given, across, down, open: openSides(corners, EDGES, 0.02) });
-        made.heights = numbersTexture(rise, cols, rows, gl.R16F, gl.RED, gl.LINEAR);
-      }
+      const rise = tileRise(alpha.map(value => value >> 7), cols, rows, { ...given, across, down, open: openSides(corners, EDGES, 0.02) });
+      made.maps.reliefHeights = numbersTexture(rise, cols, rows, gl.R16F, gl.RED, gl.LINEAR);
     }
-    return { ...made, piece: standingPiece(given, block) };
+    return { ...made, piece: standingPiece(given) };
   };
   const { backdrop } = settings;
   const tiles = plan.tiles.filter(tile => !tile.hidden && images[tile.picture]).sort((a, b) => a.elevation - b.elevation);
@@ -164,7 +209,7 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", reliefMap: "1i", reliefSun: "2fv", size: "2fv",
+  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", reliefSun: "2fv", size: "2fv",
   groundSheet: "2fv", groundScale: "2fv", groundRange: "2fv", groundSides: "2fv", groundSkip: "1i", groundMargin: "1f"
 };
 
@@ -182,16 +227,10 @@ function draw(program, layers) {
   const clip = [...onScreen(0, 0), ...onScreen(ACROSS, DOWN)];
   gl.viewport(0, 0, width, height);
   gl.clear(gl.COLOR_BUFFER_BIT);
-  for ( const { corners, cutOff, piece, texture, near, heights, ground = { piece: null, near, heights } } of layers ) {
+  for ( const { corners, cutOff, piece, ground, texture, maps } of layers ) {
     const spots = [0, 2, 4, 6].flatMap(i => onScreen(corners[i], corners[i + 1]));
-    const values = { size: [width, height], reliefArt: [0, 0, 1, 0, 0, 1], ...shaderValues(piece, spots, looking, cutOff ? clip : undefined, ground.piece) };
-    for ( const [name, value] of Object.entries(values) ) gl[`uniform${KINDS[name]}`](gl.getUniformLocation(program, name), value);
-    const pictures = { sampler: texture, reliefHeights: heights, reliefNear: near, groundHeights: ground.heights, groundNear: ground.near };
-    for ( const [i, [name, bound]] of Object.entries(pictures).entries() ) {
-      gl.activeTexture(gl.TEXTURE0 + i);
-      gl.bindTexture(gl.TEXTURE_2D, bound);
-      gl.uniform1i(gl.getUniformLocation(program, name), i);
-    }
+    const values = { size: [width, height], reliefArt: [0, 0, 1, 0, 0, 1], ...shaderValues(piece, spots, looking, cutOff ? clip : undefined, ground) };
+    fill(program, values, { sampler: texture, ...maps });
     gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
   }
   drawLabels();
@@ -323,7 +362,7 @@ function wander(time) {
 
 function start() {
   if ( !gl ) throw new Error("this browser can't draw 3D graphics");
-  const program = makeProgram(), layers = makeLayers();
+  const layers = makeLayers(), program = makeProgram(...PICTURE_SHADERS);
   gl.clearColor(0.078, 0.102, 0.11, 1);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

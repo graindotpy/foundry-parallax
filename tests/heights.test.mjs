@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
   blockHeights, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights,
-  placeOnSheet, rootedRise, splitParts, tileRise, toHalfFloats, traceOutline
+  placeOnSheet, rootedRise, sheetForCard, splitParts, tileRise, toHalfFloats, traceOutline
 } from "../scripts/heights.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
@@ -14,13 +14,23 @@ const heightsOf = (areas, across = 10, down = 10, more = {}) => {
 };
 
 /** The height of a spot the way the graphics card reads it from the sheet: between the four cells around it. */
-function heightAt({ sheet, cols, rows, cells }, x, y) {
+function heightAt({ sheet, faces, layers, cols, rows, cells }, x, y) {
   const [u, v] = [(x * cells) - 0.5, (y * cells) - 0.5], [col, row] = [Math.floor(u), Math.floor(v)];
-  const [inside, outside, depth] = [0, 1, 2].map(value => {
-    const of = (c, r) => sheet[(4 * ((Math.min(rows - 1, Math.max(0, r)) * cols) + Math.min(cols - 1, Math.max(0, c)))) + value];
-    const between = (a, b, part) => a + ((b - a) * part);
-    return between(between(of(col, row), of(col + 1, row), u - col), between(of(col, row + 1), of(col + 1, row + 1), u - col), v - row);
-  });
+  const between = values => {
+    const [a, b, c, d] = values, [top, bottom] = [a + ((b - a) * (u - col)), c + ((d - c) * (u - col))];
+    return top + ((bottom - top) * (v - row));
+  };
+  const four = [[col, row], [col + 1, row], [col, row + 1], [col + 1, row + 1]].map(([c, r]) => 4 * ((Math.min(rows - 1, Math.max(0, r)) * cols) + Math.min(cols - 1, Math.max(0, c))));
+  const place = faces[four[0] + 2] + (256 * faces[four[0] + 3]) - 1;
+  if ( place >= 0 ) {
+    // Several areas meet here. The first one that has the spot inside its outline is on top.
+    for ( let layer = 0; ; layer++ ) {
+      const start = 2 * ((((8 * Math.floor(place / 256)) + (2 * layer)) * layers.cols) + (2 * (place % 256)));
+      const [height, depth] = [0, 1].map(value => between([0, 2, 2 * layers.cols, (2 * layers.cols) + 2].map(at => layers.numbers[start + at + value])));
+      if ( depth >= 0 ) return height;
+    }
+  }
+  const [inside, outside, depth] = [0, 1, 2].map(value => between(four.map(i => sheet[i + value])));
   return depth < 0 ? outside : inside;
 }
 
@@ -113,6 +123,60 @@ test("areas that share a side meet there exactly", () => {
   }
 });
 
+/** Go across a map along a line in small steps, and check every height that isn't right at one of these sides, within 0.05 cells. */
+function checkAcross({ at, cells }, y, sides, expected) {
+  for ( let x = 1; x < 9; x += 0.13 / cells ) {
+    if ( sides.some(side => Math.abs(side - x) < 0.05 / cells) ) continue;
+    near(at(x, y), expected(x), 0.05, `at ${x}, ${y}`);
+  }
+}
+
+test("two sheer sides that are close together keep what lies between them", () => {
+  for ( const gap of [0.3, 1, 1.7, 2, 3, 4, 4.5, 6].map(cells => cells / 32) ) {
+    const pillar = heightsOf([{ height: 10, box: [2, 2, 6, 6] }, { height: 30, box: [2 + gap, 3, 2, 4] }]);
+    checkAcross(pillar, 5.01, [2, 2 + gap, 4 + gap, 8], x => ((x < 2) || (x > 8)) ? 0 : ((x > 2 + gap) && (x < 4 + gap)) ? 30 : 10);
+    const walls = heightsOf([{ height: 20, box: [3, 2, 1, 6] }, { height: 15, box: [4 + gap, 2, 1, 6] }]);
+    checkAcross(walls, 5.01, [3, 4, 4 + gap, 5 + gap], x => ((x > 3) && (x < 4)) ? 20 : ((x > 4 + gap) && (x < 5 + gap)) ? 15 : 0);
+    const lid = heightsOf([{ height: -10, box: [3, 3, 3, 3] }, { height: 5, box: [3 - gap, 3 - gap, 3 + (2 * gap), 3 + (2 * gap)] }]);
+    checkAcross(lid, 5.01, [3 - gap, 6 + gap], x => ((x > 3 - gap) && (x < 6 + gap)) ? 5 : 0);
+  }
+});
+
+test("what ends at a wall or goes on under it leaves its side whole", () => {
+  const wall = { height: 20, outline: [[5, 0], [5.4, 0], [6.4, 10], [6, 10]] }, side = y => 5 + (y / 10);
+  const stairs = { shape: "stairs", height: 5, steps: 4, outline: [[2, 7], [side(7), 7], [side(3), 3], [2, 3]] };
+  for ( const areas of [[wall, stairs], [stairs, wall]] ) {
+    const { at, cells } = heightsOf(areas);
+    for ( let y = 1; y < 9; y += 0.17 / cells ) {
+      near(at(side(y) + (0.1 / cells), y), 20, 0.05, `the wall at ${y}`);
+      const step = ((y > 3) && (y < 7)) ? 5 * ((y - 3) % 1) : 0;
+      if ( Math.abs(y - Math.round(y)) > 0.02 ) near(at(side(y) - (0.1 / cells), y), step, 0.2, `beside the wall at ${y}`);
+    }
+  }
+  const plinth = heightsOf([{ height: 3, circle: [5, 5, 1] }, { height: 20, box: [0, 2, 10, 3] }]);
+  for ( let x = 1; x < 9; x += 0.004 ) near(plinth.at(x, 4.997), 20, 0.05, `the wall above the plinth at ${x}`);
+});
+
+test("the front of a step is sharp right up to the wall that it ends at", () => {
+  for ( let shift = 0; shift < 0.04; shift += 0.004 ) {
+    const { at, cells } = heightsOf([{ height: 5, outline: [[1, 1], [7, 1], [7, 4.6 + shift], [1, 4.5 + shift]] }, { height: 20, outline: [[4, 0], [9, 0], [9, 10], [6.5, 10]] }]);
+    for ( let x = 4.9; x < 5.13; x += 0.1 / cells ) { // The wall starts at 5.14 there.
+      const front = 4.5 + shift + ((x - 1) / 60);
+      near(at(x, front - (0.05 / cells)), 5, 0.01, `the step at ${x}, ${front}`);
+      near(at(x, front + (0.05 / cells)), 0, 0.01, `in front of it at ${x}, ${front}`);
+    }
+  }
+});
+
+test("cells where several sides meet are marked for the graphics card, and keep what they say about sight", () => {
+  const field = heightsOf([{ height: 3, box: [2, 2, 3, 6] }, { height: 20, box: [5, 1, 0.2, 8] }], 10, 10, { walls: [[5.1, 1, 5.1, 9]] });
+  const card = sheetForCard(field), plain = toHalfFloats(field.sheet), marked = [...card.keys()].filter(i => card[i] !== plain[i]);
+  assert.ok(marked.length && marked.every(i => (i % 4 === 3) && (card[i] & 0x8000)));
+  for ( const i of marked ) assert.equal(card[i] & 0x7fff, plain[i] || 0x1400);
+  const places = [...field.faces.keys()].filter(i => (i % 4 === 2) && (field.faces[i] || field.faces[i + 1]));
+  assert.ok(places.length && places.every(i => [1, 5, (4 * field.cols) + 1, (4 * field.cols) + 5].every(next => card[i + next] & 0x8000)));
+});
+
 test("areas lie on top of the ones before them, measured from the floor", () => {
   const dais = { height: 10, outline: square }, rock = { shape: "rooted", height: 30, circle: [5, 5, 2] };
   const { at } = heightsOf([dais, rock]);
@@ -165,6 +229,52 @@ test("a curved step is as high all along its front", () => {
   for ( const angle of [50, 70, 90, 110, 130] ) {
     const spot = r => [5 + (r * Math.cos((angle * Math.PI) / 180)), 5 + (r * Math.sin((angle * Math.PI) / 180))];
     near(at(...spot(3.96)), 5, 0.5, `front at ${angle}`); near(at(...spot(3.04)), 0, 0.5, `back at ${angle}`); near(at(...spot(2.96)), 5, 0.5, `next at ${angle}`);
+  }
+});
+
+test("a step is as high along a slanted wall as in the middle of the stairs", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 6, steps: 3, outline: [[1, 8], [9, 8], [7, 2], [3, 2]] }]);
+  for ( const y of [7.9, 7.5, 7, 6.5, 6.1, 5.9, 5, 4.1, 3.9, 3, 2.2] ) {
+    const side = 1 + ((8 - y) / 3), rise = 3 * (((y - 2) % 2) || 2);
+    for ( const x of [side + 0.05, 5, 10 - side - 0.05] ) near(at(x, y), rise, 0.2, `at ${x}, ${y}`);
+  }
+});
+
+test("a step falls to its own back if the next one starts further on, and has a height with any outline", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 6, box: [[2, 6, 4, 2], [2, 3, 4, 2]] }]);
+  near(at(4, 7.95), 6, 0.3); near(at(4, 7), 3, 0.2); near(at(4, 6.05), 0, 0.3); assert.equal(at(4, 5.5), 0);
+  const jagged = heightsOf([{ shape: "stairs", height: 6, outline: [[2, 8], [3, 5], [4, 8], [4.5, 7], [8, 8], [8, 2], [2, 2]] }]);
+  assert.ok(jagged.sheet.every(value => Number.isFinite(value) && (value >= -3) && (value <= 6)));
+});
+
+test("a rounded outline that goes back by a hair where it closes leaves no groove in a step", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 6, outline: [[5.01, 8], [8, 8], [8, 2], [2, 2], [2, 8], [5.02, 8]] }]);
+  for ( const y of [7.9, 5, 2.1] ) near(at(5.015, y), at(4, y), 0.01, `at ${y}`);
+});
+
+/** The sheer side near a spot, as its cell knows it: the way into the thing it belongs to, in degrees (0 is right, 90 down), and how deep in it the cell is. */
+function sideNear({ faces, cols, cells }, x, y) {
+  const i = 4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells)), [across, down] = [(faces[i] - 128) / 127, (faces[i + 1] - 128) / 127];
+  const size = Math.hypot(across, down);
+  return size < 0.2 ? null : { way: Math.round((Math.atan2(down, across) * 180) / Math.PI), deep: (size - 0.5) * 6 };
+}
+
+test("a sheer side knows which way it faces, up to a corner, and whose it is", () => {
+  const box = heightsOf([{ height: 20, box: [3, 3, 4, 4] }]), at = (field, x, y) => sideNear(field, x, y)?.way;
+  assert.deepEqual([[3.02, 5], [6.98, 5], [5, 3.02], [5, 6.98]].map(([x, y]) => at(box, x, y)), [0, 180, 90, -90], "into the box");
+  assert.deepEqual([at(box, 3.02, 3.08), at(box, 3.08, 3.02), at(box, 2.98, 5), at(box, 5, 5), at(box, 2, 5)], [0, 90, 0, undefined, undefined]);
+  near(sideNear(box, 3.05, 5).deep, 1.5, 0.05); near(sideNear(box, 2.98, 5).deep, -0.5, 0.05);
+  const pit = heightsOf([{ height: -20, box: [3, 3, 4, 4] }]);
+  assert.deepEqual([at(pit, 2.98, 5), at(pit, 3.02, 5)], [180, 180], "into the floor around a pit");
+  const both = [{ height: 3, box: [1, 1, 4, 8] }, { height: 20, box: [5, 1, 1, 8] }];
+  for ( const areas of [both, both.toReversed()] ) assert.deepEqual([at(heightsOf(areas), 5.02, 5), at(heightsOf(areas), 4.98, 5)], [0, 0], "the wall and not the dais that ends there");
+});
+
+test("round a gentle bend a sheer side turns evenly", () => {
+  const round = heightsOf([{ height: 20, outline: Array.from({ length: 16 }, (_, i) => [5 + (3 * Math.cos((i * Math.PI) / 8)), 5 + (3 * Math.sin((i * Math.PI) / 8))]) }]);
+  for ( let angle = -175; angle < 180; angle += 3 ) {
+    const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)], away = 2.98 * Math.cos(((((angle + 360) % 22.5) - 11.25) * Math.PI) / 180) ** -1 * Math.cos(Math.PI / 16);
+    near(Math.abs(((sideNear(round, 5 + (away * cos), 5 + (away * sin)).way - angle + 540) % 360) - 180), 180, 4.5, `at ${angle}`);
   }
 });
 
