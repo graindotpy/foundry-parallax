@@ -1,7 +1,7 @@
 /**
  * Finds outlines in a Dungeondraft map, which is quicker and closer than tracing them from its picture:
  *
- *   node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]
+ *   node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--cut] [--grow n] [--size n] [--level name]
  *   node tools/outlines.mjs map.dungeondraft_map --walls [--doors=apart|raised] [--grow n] [--size n] [--level name]
  *
  * For each spot, in squares from the map's top left corner, it lists the closed walls and patterns around it and the
@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { cellsPerSquare, distanceToLine, inRing, labelSpot } from "../scripts/heights.mjs";
+import { readArea } from "../scripts/plan.mjs";
 import { areaOf, closeGaps, dropSlivers, joinRings } from "./outlines/join.mjs";
 import { isWindow, knowsWall, paintWall, postsOf, UNKNOWN_WALL } from "./outlines/walls.mjs";
 
@@ -233,6 +234,36 @@ export function outlinesAt(level, x, y) {
   return [...walls, ...found.reverse().sort((a, b) => b.layer - a.layer).map(({ layer, ...rest }) => rest)];
 }
 
+/**
+ * See which outlines of an area a painted wall lies over. Raised, they would take that part of the wall along.
+ * @param {object} level
+ * @param {object} area
+ * @param {object} options
+ * @param {number} options.across    The map's size in squares
+ * @param {number} options.down
+ * @param {boolean} [options.cut]    Leave that part out of the area
+ * @returns {{area: object, notes: string[]}}
+ */
+export function underWalls(level, area, { across, down, cut = false }) {
+  const { circle, outline, ...rest } = area, kind = circle ? "circle" : "outline", shapes = area[kind];
+  const least = leastDrawn(across, down), walls = wallsArea(level, { across, down }).area.outline;
+  const pieces = (Array.isArray(circle ? circle[0] : outline[0][0]) ? shapes : [shapes]).map(shape => {
+    const [[ring]] = readArea({ [kind]: shape }).parts, whole = areaOf(ring) < 0 ? ring.toReversed() : ring;
+    const left = dropSlivers(joinRings([whole], walls), least);
+    return { shape, left, covered: 1 - (left.reduce((sum, part) => sum + areaOf(part), 0) / areaOf(whole)), spot: spotIn(ring) };
+  });
+  const under = pieces.filter(({ covered }) => covered > 0.005);
+  const others = pieces.filter(piece => !under.includes(piece)).map(({ shape }) => shape);
+  if ( !under.length ) return { area, notes: [] };
+  const where = under.map(({ spot, covered }) => `${spot} (${Math.round(100 * covered)}%)`).join("; ");
+  if ( !cut ) return { area, notes: [`A painted wall lies over part of it: ${where}. --cut leaves that part out.`] };
+  const parts = under.flatMap(({ left }) => left).filter(ring => Math.abs(areaOf(ring)) > least * least).map(ring => tidy(ring, CLOSER));
+  return {
+    area: { ...rest, outline: circle ? parts : [...others, ...parts], ...(circle && others.length ? { circle: others } : {}) },
+    notes: [`Cut off along the painted walls: ${where}.`]
+  };
+}
+
 /** Do this to a value, or to each of them if there are several. */
 const each = (value, several, change) => (several ? value.map(change) : change(value));
 
@@ -265,13 +296,13 @@ function main() {
   const { values, positionals: [file, ...spots] } = parseArgs({
     allowPositionals: true,
     options: {
-      walls: { type: "boolean" }, all: { type: "boolean" }, doors: { type: "string" },
+      walls: { type: "boolean" }, all: { type: "boolean" }, cut: { type: "boolean" }, doors: { type: "string" },
       grow: { type: "string" }, size: { type: "string" }, level: { type: "string" }
     }
   });
   if ( !file || !(spots.length || values.walls) ) {
     throw new Error(`Which map, and where?
-  node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]
+  node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--cut] [--grow n] [--size n] [--level name]
   node tools/outlines.mjs map.dungeondraft_map --walls [--doors=apart|raised] [--grow n] [--size n] [--level name]`);
   }
   const { width, height, levels } = JSON.parse(readFileSync(file, "utf8")).world;
@@ -282,19 +313,20 @@ function main() {
   if ( Number.isNaN(grow) || Number.isNaN(size) ) throw new Error("--grow and --size take a number of squares, such as --grow=-0.1");
   if ( values.doors && !["apart", "raised"].includes(values.doors) ) throw new Error("--doors is either apart or raised.");
 
+  // An area goes to where it can be sent on, and what to know about it to the screen.
+  const show = ({ area, notes }) => { console.log(JSON.stringify(area)); notes.forEach(note => console.error(note)); };
   if ( values.walls ) {
     const found = wallsArea(level, { across: width, down: height, size, grow, doors: values.doors });
     if ( !found.area.outline.length ) throw new Error(`There are no painted walls on "${level.label}".`);
-    // The area goes to where it can be sent on, and what to know about it to the screen.
-    console.log(JSON.stringify(found.area));
-    found.notes.forEach(note => console.error(note));
+    show(found);
   }
   for ( const spot of spots ) {
     const [x, y, wanted] = spot.split(",").map(Number);
     const found = outlinesAt(level, x, y);
     if ( wanted ) {
       if ( !found[wanted - 1] ) throw new Error(`There is no number ${wanted} at ${x},${y}.`);
-      console.log(JSON.stringify(areaFor(level, found[wanted - 1], { all: values.all, size, grow })));
+      const area = areaFor(level, found[wanted - 1], { all: values.all, size, grow });
+      show(found[wanted - 1].object ? underWalls(level, area, { across: width, down: height, cut: values.cut }) : { area, notes: [] });
     }
     else {
       const lines = found.length ? found.map(({ what }, i) => `${i + 1}. ${what}`) : ["Nothing is drawn here."];

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { areaFor, growRing, outlinesAt, wallsArea } from "../tools/outlines.mjs";
+import { areaFor, growRing, outlinesAt, underWalls, wallsArea } from "../tools/outlines.mjs";
 import { areaOf, closeGaps, joinRings } from "../tools/outlines/join.mjs";
 
 const pattern = (points, more) => ({ position: "Vector2( 0, 0 )", shape_rotation: 0, scale: "Vector2( 1, 1 )", layer: -100,
@@ -173,6 +173,20 @@ test("grown walls get thicker on both sides", () => {
   const [around, inside] = outlineOf([wall(room, { loop: true })], { grow: 0.1 }), least = ring => Math.min(...ring.map(([x]) => x));
   near([least(around), least(inside)], [0.8, 1.2]);
   near(inside, [[1.2, 1.2], [1.2, 3.8], [4.8, 3.8], [4.8, 1.2]]);
+});
+
+test("a wall painted over a raised thing is reported, and can be cut off it", () => {
+  const map = { ...level, walls: [wall([[5, 1.45], [9, 1.45]])] }, area = areaFor(map, outlinesAt(map, 7, 1)[0], { all: true });
+  const { area: same, notes } = underWalls(map, area, { across: 20, down: 20 });
+  assert.equal(same, area);
+  assert.match(notes[0], /^A painted wall lies over part of it: 6\.99,1 \(12%\)\. --cut/);
+
+  const { area: cut } = underWalls(map, area, { across: 20, down: 20, cut: true });
+  near(cut.circle, [[8.998, 3.996, 0.376]]);
+  assert.equal(cut.outline.length, 1);
+  assert.ok(cut.outline[0].every(([, y]) => y <= 1.325));
+  assert.ok(Math.abs(areaOf(cut.outline[0]) - (0.88 * Math.PI * 0.501 * 0.501)) < 0.005);
+  assert.deepEqual(underWalls({ ...map, walls: [] }, area, { across: 20, down: 20, cut: true }), { area, notes: [] });
 });
 
 test("outlines are joined exactly, however they touch", () => {

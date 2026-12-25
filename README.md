@@ -79,6 +79,11 @@ pictures.
   area of height 0.
 - A chain or a beam that runs from a wall up to something higher is a `leaning` tile: `base` is the height of its lower end
   and `height` that of its upper end. If its foot is painted on the floor too, give that an area that leans along.
+- If a wall is painted over the edge of a pillar, the raised pillar takes that strip of the wall along. The outline tool
+  says so. Where the wall only touches the pillar, end the pillar's outline at the outer edge of the wall (`--cut`). Leave
+  a pillar flat if the wall runs through its middle. If a low wall ends on top of a pillar, let its end climb there: a
+  `leaning` area with the pillar's height that goes 0.1 squares into the pillar's outline, listed after the pillar. Walls
+  that are raised as high as the pillars need none of this.
 - The sides of a `level` or `leaning` area get the colour of the strip of the picture just inside the outline, and the
   sides of a pit that of the ground around it. The dark line drawn around the thing doesn't count. So put the outline on
   the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
@@ -183,14 +188,15 @@ everything leans as it does in the whole of it: `24,15,26,16.4,14.6,5` is the 5 
 ## Outline tool
 
 ```
-node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]
+node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--cut] [--grow n] [--size n] [--level name]
 node tools/outlines.mjs map.dungeondraft_map --walls [--doors=apart|raised] [--grow n] [--size n] [--level name]
 ```
 
 It lists the closed walls and patterns around a spot in a Dungeondraft map and the objects next to it, starting with what
 lies on top. With a number from that list, it prints that one as an area for a plan: a wall or a pattern with its outline,
 an object as a circle, or as a square if it is a square pillar. It knows the size of some common pillars. For anything
-else the size has to come from the picture. Positions match a picture of the whole map.
+else the size has to come from the picture. Positions match a picture of the whole map. If a painted wall lies over part
+of an object, it says where, and how much of the object that is.
 
 With `--walls` it prints one area with everything that is painted as a wall, to a hundredth of a square. Corners are cut
 off, pointed or round as they are on the map. Walls that touch or cross are one outline, with holes for the rooms, and a
@@ -201,6 +207,7 @@ one can be a solid block: give that an area of its own, after the walls, with th
 | | |
 | --- | --- |
 | `--all` | Every object of that kind on the level in one area, each at its own size. |
+| `--cut` | Leave out the part of an object that a painted wall lies over. |
 | `--doors` | With `--walls`: `apart` if the picture has no doors in it. The wall then goes on under a door's posts, right up to the opening. With `raised` it isn't left open for doors at all. |
 | `--size n` | The radius of an object in squares, read off the picture. With `--all` the others follow from how much larger or smaller they are drawn. With `--walls`: how wide a wall is painted that the tool doesn't know. |
 | `--grow n` | Move the outline this many squares outwards, or inwards with `--grow=-0.1`. A wall or a pattern is given by the middle of the line drawn along it, so this takes it to the line's outer edge. With `--walls` the outline is at that edge already. |
