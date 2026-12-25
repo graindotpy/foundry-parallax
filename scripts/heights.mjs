@@ -566,6 +566,25 @@ export function liesNearHeights({ cols, rows, range }, [x, y, ax, ay, bx, by]) {
   return false;
 }
 
+/**
+ * Which walls can belong to a raised part? The others make no difference to the sheet of heights, so a change to them is no
+ * reason to work it out again.
+ * @param {[number, number, number, number][]} walls    Across and down of both ends, in squares from the map's corner
+ * @param {ReturnType<import("./plan.mjs").readArea>[]} areas
+ * @param {[number, number]} origin                     Where the areas' positions are measured from
+ */
+export function wallsBeside(walls, areas, origin) {
+  const parts = areas.filter(({ shape, height }) => (shape === "level") && (height > 0)).flatMap(area => area.parts);
+  const isBeside = (x, y) => parts.some(rings => (rings.filter(ring => inRing(ring, x, y)).length === 1)
+    || rings.some(ring => ring.some((from, i) => distanceToLine(x, y, from, ring[(i + 1) % ring.length]) < 2 * WALL_REACH)));
+  return walls.filter(([x1, y1, x2, y2]) => {
+    // Spots at most a square apart don't miss anything within WALL_REACH.
+    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1;
+    return Array.from({ length: steps + 1 }, (_, i) => i / steps)
+      .some(t => isBeside(x1 + ((x2 - x1) * t) - origin[0], y1 + ((y2 - y1) * t) - origin[1]));
+  });
+}
+
 /** The heights in a picture, from black to white. */
 export function greyHeights(pixels, black, white) {
   return Float32Array.from({ length: pixels.length / 4 }, (_, i) => {

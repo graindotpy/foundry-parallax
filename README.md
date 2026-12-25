@@ -231,6 +231,7 @@ else the size has to come from the picture. Positions match a picture of the who
 - On a v14 scene with several levels, the heights belong to the level that the scene was made with. They show wherever that
   level's picture does, also from a level above it. Pictures of other levels are flat, and tiles that are only on other
   levels don't follow the heights (`api.read` calls them `overhead`), but can have a shape and a height of their own.
+  Walls that are only on other levels don't make a raised part a wall.
 
 ## Development
 

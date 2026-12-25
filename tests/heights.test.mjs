@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
   cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
-  rootedRise, splitParts, tileRise, toHalfFloats
+  rootedRise, splitParts, tileRise, toHalfFloats, wallsBeside
 } from "../scripts/heights.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
@@ -240,6 +240,17 @@ test("what lies on top of a raised wall is no wall, and walls go by the place of
   const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
   near(reachAt(field, 5, 2), 0.3, 0.04);
   assert.equal(reachAt(field, 5, 4), 0);
+});
+
+test("only walls beside something raised with sheer sides count, and the others make no difference to the sheet", () => {
+  const areas = [{ height: 20, box: [4, 0, 0.2, 6] }, { height: 20, circle: [8, 2, 0.4] }, { height: 5, box: [0, 8, 9, 4] }, { height: -20, box: [0, 0, 1, 1] }, { shape: "rooted", height: 40, circle: [1, 5, 1] }]
+    .map(area => readArea({ name: "A", ...area }));
+  const along = [5.1, 1, 5.1, 7], across = [-9, 4, 19, 4], byPillar = [8.5, 3, 9.5, 3], onPlatform = [4, 11, 5, 11];
+  const walls = [along, across, byPillar, onPlatform], others = [[1, 1, 2, 1], [2, 6, 1.5, 7], [8, 6, 12, 6], [12, 0, 12, 12]];
+  assert.deepEqual(wallsBeside([...others, ...walls], areas, [1, 1]), walls);
+  assert.deepEqual(wallsBeside([...others, ...walls], areas.slice(3), [1, 1]), []);
+  const sheetWith = walls => mapHeights({ across: 14, down: 14, areas, origin: [1, 1], walls }).sheet;
+  assert.deepEqual(sheetWith(walls), sheetWith([...others, ...walls]));
 });
 
 test("positions can be measured from somewhere else, and a sheet of heights can lie underneath", () => {

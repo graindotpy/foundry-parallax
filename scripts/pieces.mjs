@@ -4,8 +4,8 @@
  * Only how a picture is drawn changes. Tiles keep their place, size and settings, so walls, tokens, the grid, light and
  * selecting a tile all work as if everything were flat.
  */
-import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
-import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
+import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats, wallsBeside } from "./heights.mjs";
+import { MOD, isOnMapLevel, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { makeReliefShader } from "./shader.mjs";
 import { clearSight, shapeSight } from "./sight.mjs";
 import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
@@ -180,7 +180,7 @@ function makeField() {
   const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
   const across = sceneWidth / size, down = sceneHeight / size;
   const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));
-  const walls = sightWalls();
+  const walls = wallsBeside(sightWalls(), settings.areas, settings.origin);
   const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength, walls,
     picture ? [settings.picture, settings.white, settings.black] : null]);
   if ( field?.source === source ) return;
@@ -200,11 +200,11 @@ function makeField() {
   };
 }
 
-/** The walls that block sight, in squares from the map's top left corner. Doors count too, whether they are open or not. */
+/** The walls on the map's level that block sight, in squares from the map's top left corner. Doors count too, open or not. */
 function sightWalls() {
   const { sceneX, sceneY, size } = canvas.dimensions;
   const { NONE } = CONST.EDGE_SENSE_TYPES ?? CONST.WALL_SENSE_TYPES; // The name since v14, and before
-  return canvas.scene.walls.filter(wall => wall.sight !== NONE)
+  return canvas.scene.walls.filter(wall => (wall.sight !== NONE) && isOnMapLevel(wall, canvas.scene))
     .map(({ c }) => c.map((value, i) => (value - (i % 2 ? sceneY : sceneX)) / size));
 }
 

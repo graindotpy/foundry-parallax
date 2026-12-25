@@ -261,6 +261,14 @@ try {
     await on.waitForTimeout(500);
   };
   const setStrength = value => page.evaluate(([MOD, value]) => game.settings.set(MOD, "strength", value), [MOD, value]);
+  /** Put a wall on the scene on screen. Were the heights of the map worked out again for it? */
+  const reshapedBy = (c, more = {}) => page.evaluate(async ([c, more]) => {
+    const { sceneX, sceneY, size } = canvas.dimensions, { levelTextures, background } = canvas.primary;
+    const { uniforms } = (levelTextures?.find(m => m.name === `Level.${canvas.scene.firstLevel.index}.background`) ?? background).shader, before = uniforms.reliefHeights;
+    await canvas.scene.createEmbeddedDocuments("Wall", [{ c: c.map((value, i) => (i % 2 ? sceneY : sceneX) + (value * size)), ...more }]);
+    await new Promise(done => setTimeout(done, 700));
+    return uniforms.reliefHeights !== before;
+  }, [c, more]);
 
   phase = "getting ready";
   const activeBefore = await page.evaluate(async ([MOD, PLAYER]) => {
@@ -428,6 +436,8 @@ try {
     check("only the map's own picture has the module's shader", (flat.upstairs === "PrimaryBaseSamplerShader") && (flat.map === "ReliefShader"), JSON.stringify(flat));
     await go(null);
     await measure("and back on the map's level", WHOLE, { yellow, green, red, blue });
+    const reshaped = [await reshapedBy([18, 6, 18, 9], { levels: [upstairs] }), await reshapedBy([18, 6, 18, 9])];
+    check("a wall along a raised part only counts on the map's own level", reshaped.join() === "false,true", reshaped.join());
     const plan = await page.evaluate(([MOD, id]) => game.modules.get(MOD).api.read(id), [MOD, id]);
     check("its plan names the picture of the map", (plan.map === "areas.png") && (plan.tiles.map(t => t.overhead).join() === "false,true"), JSON.stringify([plan.map, plan.tiles]));
   });
@@ -721,6 +731,8 @@ try {
     const speeds = await speed([[5, 7.5], [10, 4], [15, 7.5], [10, 11]], 22);
     check("the view moves smoothly with raised walls", speeds.fps >= 50, JSON.stringify(speeds));
 
+    const reshaped = [await reshapedBy([7, 6, 8, 6]), await reshapedBy([3, 5, 3, 6])];
+    check("a wall in the middle of a room leaves the heights as they are, and one along a raised wall doesn't", reshaped.join() === "false,true", reshaped.join());
     await page.evaluate(() => canvas.scene.deleteEmbeddedDocuments("Wall", [], { deleteAll: true }));
     await page.waitForTimeout(700);
     const added = () => page.evaluate(() => [canvas.masks.vision, canvas.visibility, canvas.effects.illumination].map(c => (c.filters ?? []).filter(f => f.uniforms.guideTexture).length).join());
