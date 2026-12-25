@@ -12,8 +12,7 @@
  *
  * How far things lean is measured on screenshots: the test pictures have coloured markers, which are looked for on the
  * screen (measure.mjs). If live-test/parallax-art/<map> holds a plan.json and its pictures, that map is tried as well. With
- * a scene.json beside them it gets its walls, lights, tokens and more tiles too, as makeScene takes them, and its doors are
- * opened.
+ * a scene.json beside them it gets its walls, lights and more tiles too, as makeScene takes them, and its doors are opened.
  *
  * Env: FK_LIVE_HOME, FOUNDRY_USER (default claude2), HEADED=1, KEEP_UP=1 (leave the server running and the scenes there),
  *      SHOTS (screenshot folder, default <FK_LIVE_HOME>/parallax-shots), ART (default <FK_LIVE_HOME>/parallax-art),
@@ -297,9 +296,13 @@ try {
     await on.waitForTimeout(500);
   };
   const setStrength = value => page.evaluate(([MOD, value]) => game.settings.set(MOD, "strength", value), [MOD, value]);
-  /** Look through the eyes of the first token on screen. */
-  const see = async () => {
-    await page.evaluate(async () => { canvas.tokens.activate(); canvas.tokens.placeables[0].control(); });
+  /** Look through the eyes of the first token on screen, or of the one that stands closest to this place. */
+  const see = async near => {
+    await page.evaluate(near => {
+      const { sceneX, sceneY, size } = canvas.dimensions, away = ({ center: { x, y } }) => Math.hypot(((x - sceneX) / size) - near[0], ((y - sceneY) / size) - near[1]);
+      canvas.tokens.activate();
+      canvas.tokens.placeables.reduce((best, token) => (near && (away(token) < away(best)) ? token : best)).control();
+    }, near);
     await page.waitForTimeout(1000);
   };
   /** How many filters of the module there are on what is seen now, on what was seen before and on the light. */
@@ -1217,11 +1220,13 @@ try {
   });
 
   /**
-   * Open or close these doors, and see how smoothly: the longest time that a picture stayed on screen on their way, in
-   * milliseconds, and how many there were each second.
+   * Open or close all doors, or the one at this place, and see how smoothly: the longest time that a picture stayed on screen
+   * on their way, in milliseconds, and how many there were each second.
    */
-  const timeDoors = (ds, ids = null) => page.evaluate(async ([ds, ids]) => {
-    const { CanvasAnimation } = foundry.canvas.animation, doors = canvas.walls.placeables.filter(wall => wall.doorMeshes.size && (!ids || ids.includes(wall.id)));
+  const timeDoors = (ds, at) => page.evaluate(async ([ds, at]) => {
+    const { CanvasAnimation } = foundry.canvas.animation, { sceneX, sceneY, size } = canvas.dimensions;
+    const isThere = ({ document: { c } }) => !at || (Math.hypot(((((c[0] + c[2]) / 2) - sceneX) / size) - at[0], ((((c[1] + c[3]) / 2) - sceneY) / size) - at[1]) < 0.1);
+    const doors = canvas.walls.placeables.filter(wall => wall.doorMeshes.size && isThere(wall));
     const moving = () => doors.some(door => [...door.doorMeshes].some(mesh => CanvasAnimation.getAnimation(mesh.animationId)));
     await gspxTest.frames();
     await canvas.scene.updateEmbeddedDocuments("Wall", doors.map(({ id }) => ({ _id: id, ds })));
@@ -1235,7 +1240,7 @@ try {
       frames++;
     }
     return { longest: Math.round(longest), fps: Math.round((frames * 1000) / (last - start)) };
-  }, [ds, ids]);
+  }, [ds, at]);
   const smooth = times => times.every(({ longest, fps }) => (longest < 150) && (fps >= 50));
   const inWords = times => times.map(({ longest, fps }) => `${longest} ms at most, ${fps} frames a second`).join("; ");
 
@@ -1268,12 +1273,17 @@ try {
       for ( const file of readdirSync(join(ART, folder)).filter(f => /\.(webp|png|jpg|webm)$/i.test(f)) ) copyFileSync(join(ART, folder, file), join(DATA, folder, file));
       const src = file => `${FILES}/${folder}/${file}`;
       const sceneFile = join(ART, folder, "scene.json"), own = existsSync(sceneFile) ? JSON.parse(readFileSync(sceneFile, "utf8")) : {};
-      const { walls = [], lights = [], tokens = [], tiles = [], scene = {} } = own;
+      const { walls = [], lights = [], tiles = [], scene = {} } = own;
+      // The middle of each door, and a spot in front of it.
+      const doors = walls.filter(({ animation }) => animation).map(({ c: [x1, y1, x2, y2] }) => {
+        const middle = [(x1 + x2) / 2, (y1 + y2) / 2], off = 1.5 / Math.hypot(x2 - x1, y2 - y1);
+        return { middle, front: [middle[0] + (off * (y1 - y2)), middle[1] + (off * (x2 - x1))] };
+      });
       const width = await page.evaluate(async src => (await foundry.canvas.loadTexture(src)).width, src(plan.map)), size = Math.round(width / across);
       const id = await makeScene(folder, src(plan.map), {
         scene: { width: across * size, height: down * size, grid: { size, alpha: 0.2 }, ...scene }, plan, lights,
         walls: walls.map(({ animation, ...wall }) => ({ ...wall, ...(animation ? { animation: { ...animation, texture: src(animation.texture) } } : {}) })),
-        tokens: tokens.map(token => ({ src: PICTURES.token, ...token })),
+        tokens: doors.map(({ front: [x, y] }) => ({ name: "GSPX Seer", at: [Math.floor(x), Math.floor(y)], src: PICTURES.token, sight: { enabled: true, range: 0 } })),
         tiles: [
           ...(plan.tiles ?? []).map(t => ({ src: src(t.picture ?? t.tile), at: t.at, elevation: t.elevation ?? (t.overhead ? 20 : 0), rotation: t.rotation ?? 0 })),
           ...tiles.map(tile => ({ ...tile, src: src(tile.src) }))
@@ -1293,14 +1303,12 @@ try {
       await page.waitForTimeout(700);
       const words = ({ flat, leaning, fps }) => `${flat} ms a frame flat, ${leaning} ms with parallax, ${fps} frames a second`;
       check(`${folder}: moves smoothly`, (small.fps >= 50) && (large.fps >= 50), `1600 x 1000: ${words(small)}; 2560 x 1440: ${words(large)}`);
-      const doors = await page.evaluate(() => canvas.walls.placeables.filter(wall => wall.doorMeshes.size).map(({ id, document: { c } }) => ({ id, c: [...c] })));
-      for ( const who of doors.length ? ["the Gamemaster", ...(tokens.length ? ["a token"] : [])] : [] ) {
-        if ( who === "a token" ) await see();
+      for ( const who of doors.length ? ["the Gamemaster", "a token"] : [] ) {
         const times = [];
-        for ( const { id, c } of doors ) {
-          const middle = await page.evaluate(c => { const { sceneX, sceneY, size } = canvas.dimensions; return [(((c[0] + c[2]) / 2) - sceneX) / size, (((c[1] + c[3]) / 2) - sceneY) / size]; }, c);
+        for ( const { middle, front } of doors ) {
+          if ( who === "a token" ) await see(front);
           await look([...middle, 22], { save: `8 ${folder}, door at ${middle.map(Math.round).join(", ")} for ${who}` });
-          times.push(await timeDoors(1, [id]), await timeDoors(0, [id]));
+          times.push(await timeDoors(1, middle), await timeDoors(0, middle));
         }
         check(`${folder}: its doors open and close smoothly for ${who}`, smooth(times), inWords(times));
       }

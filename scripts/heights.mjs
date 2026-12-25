@@ -163,13 +163,21 @@ export function inRing(ring, x, y) {
   return inside;
 }
 
+/** How far a ring reaches: to the left, right, top and bottom. */
+const reachOf = ring => [0, 1].map(axis => ring.map(point => point[axis])).flatMap(values => [Math.min(...values), Math.max(...values)]);
+
+/** Do two of these lie over each other? That is quick to tell, and most things on a map are well apart. */
+const overlap = ([left, right, top, bottom], [l, r, t, b]) => (l < right) && (r > left) && (t < bottom) && (b > top);
+
 /**
  * Sort rings into separate parts: an outer ring together with the holes in it.
  * @param {[number, number][][]} rings
  * @returns {[number, number][][][]}
  */
 export function splitParts(rings) {
-  const holds = (outer, ring) => (outer !== ring) && (2 * ring.filter(([x, y]) => inRing(outer, x, y)).length > ring.length);
+  const reach = new Map(rings.map(ring => [ring, reachOf(ring)]));
+  const holds = (outer, ring) => (outer !== ring) && overlap(reach.get(outer), reach.get(ring))
+    && (2 * ring.filter(([x, y]) => inRing(outer, x, y)).length > ring.length);
   const depth = new Map(rings.map(ring => [ring, rings.filter(outer => holds(outer, ring)).length]));
   return rings.filter(ring => !(depth.get(ring) % 2))
     .map(outer => [outer, ...rings.filter(ring => (depth.get(ring) === depth.get(outer) + 1) && holds(outer, ring))]);
@@ -206,9 +214,8 @@ const ROOMY = 0.8;
  */
 export function labelSpot(rings, above = []) {
   const steps = Array.from({ length: 23 }, (_, i) => (i + 1) / 24);
-  const reach = ([ring]) => [0, 1].map(axis => ring.map(point => point[axis])).flatMap(values => [Math.min(...values), Math.max(...values)]);
-  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top, middle = [left + (across / 2), top + (down / 2)];
-  const covers = above.filter(part => { const [l, r, t, b] = reach(part); return (l < right) && (r > left) && (t < bottom) && (b > top); });
+  const reach = reachOf(rings[0]), [left, right, top, bottom] = reach, across = right - left, down = bottom - top, middle = [left + (across / 2), top + (down / 2)];
+  const covers = above.filter(([ring]) => overlap(reach, reachOf(ring)));
   const edges = [rings, ...covers].flat().flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
   const isOn = (part, x, y) => part.filter(ring => inRing(ring, x, y)).length === 1;
   const clear = spots => spots.filter(([x, y]) => isOn(rings, x, y) && !covers.some(part => isOn(part, x, y)))
@@ -1041,14 +1048,15 @@ export function liesNearHeights({ cols, rows, range }, [x, y, ax, ay, bx, by]) {
  * @param {[number, number]} origin                     Where the areas' positions are measured from
  */
 export function wallsBeside(walls, areas, origin) {
-  const parts = areas.filter(({ height }) => height > 0).flatMap(area => area.parts);
-  const isBeside = (x, y) => parts.some(rings => (rings.filter(ring => inRing(ring, x, y)).length === 1)
-    || rings.some(ring => ring.some((from, i) => distanceToLine(x, y, from, ring[(i + 1) % ring.length]) < 2 * WALL_REACH)));
-  return walls.filter(([x1, y1, x2, y2]) => {
+  const near = 2 * WALL_REACH, parts = areas.filter(({ height }) => height > 0).flatMap(area => area.parts).map(rings => ({ rings, reach: reachOf(rings.flat()) }));
+  const isBeside = (rings, x, y) => (rings.filter(ring => inRing(ring, x, y)).length === 1)
+    || rings.some(ring => ring.some((from, i) => distanceToLine(x, y, from, ring[(i + 1) % ring.length]) < near));
+  return walls.filter(wall => {
+    const [x1, y1, x2, y2] = wall.map((value, i) => value - origin[i % 2]);
+    const around = [Math.min(x1, x2) - near, Math.max(x1, x2) + near, Math.min(y1, y2) - near, Math.max(y1, y2) + near];
     // Spots at most a square apart don't miss anything within WALL_REACH.
-    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1;
-    return Array.from({ length: steps + 1 }, (_, i) => i / steps)
-      .some(t => isBeside(x1 + ((x2 - x1) * t) - origin[0], y1 + ((y2 - y1) * t) - origin[1]));
+    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1, along = Array.from({ length: steps + 1 }, (_, i) => i / steps);
+    return parts.some(({ rings, reach }) => overlap(reach, around) && along.some(t => isBeside(rings, x1 + ((x2 - x1) * t), y1 + ((y2 - y1) * t))));
   });
 }
 

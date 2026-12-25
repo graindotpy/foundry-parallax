@@ -159,9 +159,11 @@ Hooks.on("updateScene", (scene, changes) => {
 });
 
 // Raised walls look at the scene's walls to tell where they are seen from, and doors stand between them. Pasting can make many
-// at once.
+// at once. Opening or closing a door changes none of that, and what is done here would hold up its animation.
 const wallsChanged = foundry.utils.debounce(shapeScene, 100);
-for ( const change of ["create", "update", "delete"] ) {
+const onlyMoves = changes => Object.keys(changes).every(key => ["_id", "ds"].includes(key));
+Hooks.on("updateWall", (wall, changes) => { if ( wall.parent?.isView && !onlyMoves(changes) ) wallsChanged(); });
+for ( const change of ["create", "delete"] ) {
   Hooks.on(`${change}Wall`, wall => { if ( wall.parent?.isView ) wallsChanged(); });
 }
 

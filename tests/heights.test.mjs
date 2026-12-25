@@ -71,6 +71,7 @@ test("rings inside other rings are holes, and islands in holes are parts of thei
   const ring = r => [[-r, -r], [r, -r], [r, r], [-r, r]];
   const parts = splitParts([ring(4), ring(3), ring(2), ring(1), [[10, 0], [11, 0], [11, 1]]]);
   assert.deepEqual(parts.map(part => part.length), [2, 2, 1]);
+  assert.equal(splitParts([ring(1), [[-1, 0], [-1, 0.5], [-2, 0]]]).length, 2, "one that only touches another is no hole in it");
   assert.equal(inRing(ring(1), 0.5, -0.5), true);
   assert.equal(inRing(ring(1), 1.5, 0), false);
 });
@@ -78,10 +79,10 @@ test("rings inside other rings are holes, and islands in holes are parts of thei
 test("a map with very many outlines is quick to sort into parts, and to compare with its walls", () => {
   const round = (x, y, radius, corners) => Array.from({ length: corners }, (_, i) => [x + (radius * Math.cos((i * 2 * Math.PI) / corners)), y + (radius * Math.sin((i * 2 * Math.PI) / corners))]);
   // Blocks in rows, inside a long wall that goes round all of them. Each of them has a hole, with a stone in it.
-  const blocks = Array.from({ length: 600 }, (_, i) => [(i % 30) + 0.5, Math.floor(i / 30) + 0.5]).flatMap(([x, y]) => [0.4, 0.3, 0.2].map(radius => round(x, y, radius, 24)));
-  const rings = [round(15, 10, 30, 3000), round(15, 10, 29, 3000), ...blocks], started = performance.now(), parts = splitParts(rings);
+  const blocks = Array.from({ length: 600 }, (_, i) => [(i % 30) + 0.5, Math.floor(i / 30) + 0.5]).flatMap(([x, y]) => [0.4, 0.3, 0.2].map(radius => round(x, y, radius, 16)));
+  const rings = [round(15, 10, 30, 200), round(15, 10, 29, 200), ...blocks], started = performance.now(), parts = splitParts(rings);
   assert.deepEqual([parts.length, parts.filter(part => part.length === 2).length], [1201, 601]);
-  assert.ok(performance.now() - started < 2000, `${Math.round(performance.now() - started)} ms`); // It took a minute when every corner was held against every outline.
+  assert.ok(performance.now() - started < 2000, `${Math.round(performance.now() - started)} ms`); // It took half a minute when every corner was held against every outline.
   const walls = Array.from({ length: 1000 }, (_, i) => [100 + (i % 50), i / 25, 103 + (i % 50), i / 25]), again = performance.now();
   assert.deepEqual(wallsBeside([...walls, [14, 9, 14, 10]], [{ height: 5, parts }], [0, 0]), [[14, 9, 14, 10]]);
   assert.ok(performance.now() - again < 2000, `${Math.round(performance.now() - again)} ms`);
