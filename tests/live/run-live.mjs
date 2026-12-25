@@ -119,6 +119,9 @@ const DOORS = {
 /** Where the marks are while the doors are closed, and how high between walls of 30 ft. For two leaves it is the middle between their marks. */
 const DOOR_MARKS = { magenta: [2.5, 5, 24], yellow: [6.5, 5, 24], green: [10.5, 5, 24], red: [14.5, 5, 24], orange: [18, 5, 24], blue: [7.5, 11, 0] };
 
+/** Foundry's performance modes, in the order of its numbers for them. */
+const MODES = ["Low", "Medium", "High", "Maximum"];
+
 const PICTURES = {
   areas: picture("areas", 20, 15, "grey", [["black", "box", 18, 6, 2, 3], ["white", "box", 18.06, 6.06, 1.94, 2.88], ...marks(AREA_MARKS)]),
   floor: picture("floor", 20, 15, "grey"),
@@ -154,7 +157,8 @@ const PICTURES = {
   doors: Object.fromEntries(Object.entries(DOORS).map(([colour, { double }]) => [colour, picture(`door-${colour}`, double ? 1 : 2, 0.6, "clear",
     [["cyan", "box", 0, 0.15, 2, 0.3], mark(colour, double ? 0.75 : 1.5, 0.3, 0.16)], 200)])),
   slate: picture("slate", 4, 4, "white"),
-  token: picture("token", 1, 1, "orange")
+  token: picture("token", 1, 1, "orange"),
+  trees: MODES.map(name => picture(`tree-${name}`, 3, 3, "clear", [["green", "disc", 1.5, 1.5, 1.3]]))
 };
 
 /** The walls and doors on the map "gates", as makeScene takes them. */
@@ -216,10 +220,10 @@ try {
 
   const about = await page.evaluate(MOD => {
     const { gl } = canvas.app.renderer, info = gl.getExtension("WEBGL_debug_renderer_info"), mod = game.modules.get(MOD);
-    return { graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER), foundry: game.version, active: mod?.active,
+    return { graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER), foundry: game.version, mode: canvas.performance.mode, active: mod?.active,
       api: Object.keys(mod?.api ?? {}), title: mod?.title, modules: game.modules.filter(m => m.active).map(m => m.id) };
   }, MOD);
-  console.log(`graphics: ${about.graphics}\nFoundry ${about.foundry}, modules: ${about.modules.join(", ")}`);
+  console.log(`graphics: ${about.graphics}\nFoundry ${about.foundry}, ${MODES[about.mode]} performance, modules: ${about.modules.join(", ")}`);
   check("Chrome draws on the graphics card", !/SwiftShader|llvmpipe|Basic Render/i.test(about.graphics), about.graphics);
   check("module active with API", about.active && (about.api.join() === "help,read,apply,look,showHeights"), about.api.join());
   check("title has the [Grainserver] prefix", about.title === "[Grainserver] Parallax", about.title);
@@ -229,7 +233,11 @@ try {
     if ( process.env.ONLY && !new RegExp(process.env.ONLY).test(name) ) return;
     phase = name;
     try { await run(); }
-    catch ( e ) { check(`${name}: ran to the end`, false, e.message); await saveShot(`broken - ${name}`).catch(() => {}); }
+    catch ( e ) {
+      check(`${name}: ran to the end`, false, e.message);
+      await saveShot(`broken - ${name}`).catch(() => {});
+      await page.enter().catch(() => {}); // What broke it can keep Foundry from drawing any other scene.
+    }
   };
   const saveShot = (name, on = page) => on.screenshot({ path: join(SHOTS, `${name}.png`) });
 
@@ -329,9 +337,9 @@ try {
   }, [MOD, PLAYER]);
   const WHOLE = [10, 7.5, 22];
 
-  let areas;
+  // Several groups go back to this one.
+  const areas = await makeScene("Areas", PICTURES.areas, { plan: AREAS, tokens: [{ name: "GSPX Token", at: [8, 1], src: PICTURES.token }] });
   await group("areas of the map", async () => {
-    areas = await makeScene("Areas", PICTURES.areas, { plan: AREAS, tokens: [{ name: "GSPX Token", at: [8, 1], src: PICTURES.token }] });
     await show(areas);
     const spots = { ...AREA_MARKS, orange: [8.5, 1.5, 0] };
     await measure("each part of the map leans by its height, and the hill's foot and the token stay put", WHOLE, spots, { save: "1 areas" });
@@ -853,30 +861,30 @@ try {
     await measure("each step slopes from its raised front to the floor at its back", WHOLE, { red: [2.5, 2.5, 15], blue: [5.5, 2.5, 15] }, { save: "9 stairs" });
   });
 
-  await group("raised walls", async () => {
-    // Seen through the eyes of a token in the room on the left. The room on the right is out of its sight.
-    const WALLS = [[3, 3, 17, 3], [17, 3, 17, 12], [17, 12, 3, 12], [3, 12, 3, 3], [12, 3, 12, 12]];
-    const ring = [[2.85, 2.85], [17.15, 2.85], [17.15, 12.15], [2.85, 12.15]];
-    const rooms = [[[3.15, 3.15], [11.85, 3.15], [11.85, 11.85], [3.15, 11.85]], [[12.15, 3.15], [16.85, 3.15], [16.85, 11.85], [12.15, 11.85]]];
-    const setup = {
-      walls: WALLS, plan: { areas: [{ name: "Walls", height: 30, outline: [ring, ...rooms] }] },
-      tokens: [{ name: "GSPX Seer", at: [7, 7], src: PICTURES.token, sight: { enabled: true, range: 100 } }]
-    };
-    /** How bright spots are: the tops of the walls on the left, at the top and between the rooms, and the floors in the room, beyond the wall and next door. */
-    const bright = async save => {
-      await look(WHOLE, { save });
-      return page.evaluate(() => Object.fromEntries(Object.entries({ left: [2.95, 6, 30], top: [7, 2.95, 30], between: [12.1, 6, 30], room: [5, 6, 0], beyond: [1.5, 6, 0], next: [15, 6, 0], far: [17.1, 6, 30] })
-        .map(([name, spot]) => {
-          const [r, g, b] = gspxTest.pixel(...spot), most = Math.max(r, g, b);
-          // The tops are cyan. One with the colour of the floor is as wrong as a black one.
-          return [name, (spot[2] && (most > 20) && (r > most / 2)) ? -1 : most];
-        })));
-    };
-    const sees = ({ left, top, between }) => Math.min(left, top, between) > 150;
-    /** Are the tops as bright as the floor beside them? */
-    const matches = ({ left, top, between, room }) => [left, top, between].every(value => Math.abs(value - room) < 15);
-    const hides = ({ beyond, next, far }) => Math.max(beyond, next, far) < 110;
+  // Seen through the eyes of a token in the room on the left. The room on the right is out of its sight.
+  const WALLS = [[3, 3, 17, 3], [17, 3, 17, 12], [17, 12, 3, 12], [3, 12, 3, 3], [12, 3, 12, 12]];
+  const ring = [[2.85, 2.85], [17.15, 2.85], [17.15, 12.15], [2.85, 12.15]];
+  const rooms = [[[3.15, 3.15], [11.85, 3.15], [11.85, 11.85], [3.15, 11.85]], [[12.15, 3.15], [16.85, 3.15], [16.85, 11.85], [12.15, 11.85]]];
+  const setup = {
+    walls: WALLS, plan: { areas: [{ name: "Walls", height: 30, outline: [ring, ...rooms] }] },
+    tokens: [{ name: "GSPX Seer", at: [7, 7], src: PICTURES.token, sight: { enabled: true, range: 100 } }]
+  };
+  /** How bright spots are: the tops of the walls on the left, at the top and between the rooms, and the floors in the room, beyond the wall and next door. */
+  const bright = async save => {
+    await look(WHOLE, { save });
+    return page.evaluate(() => Object.fromEntries(Object.entries({ left: [2.95, 6, 30], top: [7, 2.95, 30], between: [12.1, 6, 30], room: [5, 6, 0], beyond: [1.5, 6, 0], next: [15, 6, 0], far: [17.1, 6, 30] })
+      .map(([name, spot]) => {
+        const [r, g, b] = gspxTest.pixel(...spot), most = Math.max(r, g, b);
+        // The tops are cyan. One with the colour of the floor is as wrong as a black one.
+        return [name, (spot[2] && (most > 20) && (r > most / 2)) ? -1 : most];
+      })));
+  };
+  const sees = ({ left, top, between }) => Math.min(left, top, between) > 150;
+  /** Are the tops as bright as the floor beside them? */
+  const matches = ({ left, top, between, room }) => [left, top, between].every(value => Math.abs(value - room) < 15);
+  const hides = ({ beyond, next, far }) => Math.max(beyond, next, far) < 110;
 
+  await group("raised walls", async () => {
     const day = await makeScene("Walls", PICTURES.rooms, { ...setup, scene: { tokenVision: true, fog: { exploration: true } } });
     await show(day);
     await see();
@@ -1072,6 +1080,35 @@ try {
     await show(areas);
     check("and the next scene is left alone", (await added()) === "0,0,0,0,0", await added());
   });
+
+  /** Set Foundry's performance mode. It draws the scene on screen again for that. */
+  const setMode = async mode => {
+    await page.evaluate(async mode => {
+      if ( game.settings.get("core", "performanceMode") === mode ) return;
+      const drawn = new Promise((done, fail) => { Hooks.once("canvasReady", done); setTimeout(fail, 20000, new Error("the scene wasn't drawn again")); });
+      await game.settings.set("core", "performanceMode", mode);
+      await drawn;
+    }, mode);
+    await page.waitForFunction(() => canvas.ready && !canvas.loading, null, { timeout: 20000 });
+  };
+  const modeBefore = await page.evaluate(() => game.settings.get("core", "performanceMode"));
+  // Below Maximum, Foundry v14 goes by what is being drawn on to tell how sharp the light should be. Right after the outline of a tile
+  // was read, that is a picture that is gone. An outline is only read once for each picture, so every mode has a tree of its own.
+  for ( const [mode, name] of MODES.entries() ) await group(`scenes at ${name} performance`, async () => {
+    const wood = await makeScene(`Walls at ${name}`, PICTURES.rooms, {
+      ...setup, scene: { tokenVision: true }, tiles: [{ src: PICTURES.trees[mode], at: [5, 8.5, 3, 3] }],
+      plan: { ...setup.plan, tiles: [{ tile: `tree-${name}.png`, shape: "rooted", height: 20 }] }
+    });
+    await setMode(mode);
+    await show(wood);
+    check(`${name}: a scene with raised walls and a new tile is set up`, (await added()) === "1,1,1,1,1", await added());
+    await see();
+    const seen = await bright(`9 walls, at ${name} performance`);
+    check(`${name}: a token sees the tops of its walls`, sees(seen) && matches(seen) && hides(seen), JSON.stringify(seen));
+    await show(areas);
+    check(`${name}: and the next scene is left alone`, (await added()) === "0,0,0,0,0", await added());
+  });
+  await setMode(modeBefore);
 
   /**
    * Open or close all doors on screen, or stop them halfway there. Says for each colour where its mark is on the map by then,
@@ -1322,7 +1359,7 @@ try {
   phase = "going back and forth";
   if ( !process.env.ONLY ) for ( const scene of [areas, tiles, areas] ) await show(scene);
   const unexpected = errors.filter(e => !e.includes("no setting called heigth")); // Foundry writes that refusal to the console too.
-  check("no page errors", unexpected.length === 0, unexpected.join("\n"));
+  check("no page errors", unexpected.length === 0, [...new Set(unexpected)].join("\n")); // Some come back with every frame.
 
   if ( !process.env.KEEP_UP ) {
     await page.evaluate(async ([MOD, PLAYER, active]) => {
