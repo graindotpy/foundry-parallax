@@ -37,6 +37,7 @@ export const VERTEX = `
 export const LOOK = `
   uniform highp sampler2D reliefHeights;   // the height of every spot, or what mapHeights in heights.mjs describes
   uniform highp sampler2D reliefNear;      // the lowest and highest height around it
+  uniform sampler2D reliefFaces;           // for each cell which way its side faces
   uniform highp vec2 reliefSheet[3];   // where the picture is in those two, as for reliefArt
   uniform highp vec2 reliefScale;      // how much a height of 0 leans, and how much more a height of 1 does
   uniform highp vec2 reliefRange;      // the least and the most that anything in the picture leans
@@ -62,10 +63,14 @@ export const LOOK = `
     return reliefCentre.zw + ((place - reliefCentre.zw) / (1.0 + lean));
   }
 
-  /** What the sheet says about a spot. Past its edges there is flat ground, far from any side. */
+  /**
+   * What the sheet says about a spot: the height inside the nearest sheer side, the height outside it, and how many cells deep
+   * inside it the spot is. Past the sheet's edges there is flat ground, far from any side.
+   */
   highp vec3 cellAt(highp vec2 at) {
     at = onSheet(at);
-    return within(at) ? textureLod(reliefHeights, at, 0.0).rgb : vec3(0.0, 0.0, -3.0);
+    if ( !within(at) ) return vec3(0.0, 0.0, -3.0);
+    return textureLod(reliefHeights, at, 0.0).rgb;
   }
 
   /**
@@ -78,30 +83,28 @@ export const LOOK = `
     return vec4(cell.b < 0.0 ? cell.g : cell.r, cell);
   }
 
-  /** The way into the nearest sheer side from a spot, across and down the map. Its length is 1. */
-  highp vec2 inwards(highp vec2 at) {
-    highp vec2 cell = 1.0 / vec2(textureSize(reliefHeights, 0)), x = vec2(0.5 * cell.x, 0.0), y = vec2(0.0, 0.5 * cell.y);
-    at = onSheet(at);
-    highp vec2 way = vec2(
-      textureLod(reliefHeights, at + x, 0.0).b - textureLod(reliefHeights, at - x, 0.0).b,
-      textureLod(reliefHeights, at + y, 0.0).b - textureLod(reliefHeights, at - y, 0.0).b
-    );
-    return way / max(0.1, length(way));
-  }
-
   /** Changes cells of the sheet, across and down the map, into a distance in the picture. */
   highp mat2 inPicture() {
     highp vec2 cell = 1.0 / vec2(textureSize(reliefHeights, 0));
     return inverse(mat2(reliefSheet[1], reliefSheet[2])) * mat2(cell.x, 0.0, 0.0, cell.y);
   }
 
+  /**
+   * The sheer side near a spot: the way into the thing that it belongs to, across and down the map, and how many cells deep in
+   * that the spot is. The way has a length of 1 and turns evenly along a curve. Without a side it is 0 and the depth -3.
+   */
+  highp vec3 sideAt(highp vec2 at) {
+    highp vec2 way = (textureLod(reliefFaces, onSheet(at), 0.0).rg * (255.0 / 127.0)) - (128.0 / 127.0);
+    highp float size = length(way);
+    return (size < 0.2) ? vec3(0.0, 0.0, -3.0) : vec3(way / size, (size - 0.5) * 6.0);
+  }
+
   /** What is seen at a pixel. */
   struct Seen {
     highp vec2 at;        // the spot of the picture
     highp float side;     // how much of a sheer side it is, 0 to 1
-    highp vec2 outline;   // for a side: the nearest spot of the outline that it belongs to,
-    highp vec2 into;      // the way into the side from there, as from inwards(),
-    highp float solid;    // 1 if that is into the outline, for something raised, or -1 if it is out of it, for a pit,
+    highp vec2 outline;   // for a side: the spot of the outline where it is met,
+    highp vec2 into;      // the way into the thing that it belongs to from there, as from sideAt(),
     highp float light;    // and how much light it gets
   };
 
@@ -114,7 +117,7 @@ export const LOOK = `
       high = min(high, near.y);
     }
     edge = false;
-    if ( high <= low ) return Seen(spotAt(place, high), 0.0, vec2(0.0), vec2(0.0), 0.0, 1.0);
+    if ( high <= low ) return Seen(spotAt(place, high), 0.0, vec2(0.0), vec2(0.0), 1.0);
 
     // Follow the line of sight down from the top until it has gone into the picture. A lean of 1 is this many pixels here.
     highp float away = max(1.0, length(vPixel - reliefCentre.xy)), longest = max(2.0 / away, (high - low) / 64.0);
@@ -141,25 +144,37 @@ export const LOOK = `
     }
 
     // It went into a sheer side, and not into a steep slope, if an outline was crossed there with its foot below the line of
-    // sight. The top is well above that then. An edge runs through the pixel if this is right at the top or the foot of a
-    // side, or if the line of sight came past one through a narrow gap.
-    highp float top = max(met.y, met.z), foot = min(met.y, met.z);
-    bool sheer = ((met.w < 0.0) != (before.w < 0.0)) && (foot < 0.0);
+    // sight. The top is above that then. An edge runs through the pixel if this is right at the top or the foot of a side, or
+    // if the line of sight came past one through a narrow gap.
+    bool sheer = (narrow > 0.0) && (abs(met.w) < 0.5) && (before.x < 0.0);
     highp float side = sheer ? clamp((met.x * away) - 0.25, 0.0, 1.0) : 0.0;
     edge = edge || ((gap < narrow) && (abs(met.w) > gap));
-    edge = edge || ((side < 1.0) ? (abs(met.w) < narrow) : (-foot * away < 0.7));
+    edge = edge || ((side < 1.0) ? (abs(met.w) < narrow) : (-before.x * away < 0.7));
 
-    Seen seen = Seen(spotAt(place, lean), side, vec2(0.0), vec2(0.0), met.y < met.z ? -1.0 : 1.0, 1.0);
-    highp float depth = seen.solid * met.w, behind = reliefSides.y * min(1.0, (top - foot) * away);
-    bool rim = (depth >= 0.0) && (depth < behind);
-    if ( rim || (side > 0.0) ) {
-      seen.into = seen.solid * inwards(seen.at);
+    Seen seen = Seen(spotAt(place, lean), side, vec2(0.0), vec2(0.0), 1.0);
+    // The picture may still show the edge of the thing right at its foot, because outlines can be a little off. So the floor
+    // there is that of a hundredth of a square away.
+    highp float drop = max(met.y, met.z) - met.x, off = (0.5 * reliefSides.y * min(1.0, drop * away)) - abs(met.w);
+    if ( (side > 0.0) || (off > 0.0) ) {
       highp mat2 cells = inPicture();
-      seen.outline = seen.at - (cells * (depth * seen.into));
-      // Right at the outline the picture is half of what lies in front of the side, so take the colour from just behind it.
-      if ( rim ) seen.at += cells * ((behind - depth) * seen.into);
-      highp float facing = dot(seen.into, vec2(0.7071)), up = -foot / max(0.00001, top - foot);
-      seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
+      seen.outline = seen.at;
+      seen.into = sideAt(seen.at).xy;
+      if ( off > 0.0 ) seen.at -= cells * (off * seen.into);
+      if ( side > 0.0 ) {
+        // How high up the side this is. The height of its foot is that of the floor along a square of it, because beside stairs
+        // the light would jump at every step.
+        highp float foot = 0.0, count = 0.001;
+        for ( int i = -2; i <= 2; i++ ) {
+          highp vec2 beside = (10.0 * reliefSides.y * float(i) * vec2(-seen.into.y, seen.into.x)) - seen.into;
+          highp float there = above(place + ((1.0 + lean) * (cells * beside)), lean).x;
+          if ( there > 0.5 * (met.x + before.x) ) continue; // That is no floor, but more of the wall.
+          foot += there;
+          count += 1.0;
+        }
+        foot = (count > 0.5) ? foot / count : before.x;
+        highp float facing = dot(seen.into, vec2(0.7071)), up = clamp(-foot / max(0.00001, met.x - foot), 0.0, 1.0);
+        seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
+      }
     }
     return seen;
   }
@@ -168,6 +183,7 @@ export const LOOK = `
 export const FRAGMENT = `
   ${SHARED}
   ${LOOK}
+  uniform sampler2D reliefPaint;       // the colour of the sheer sides, for each spot of the picture, from PAINT
 
   /** The colour of the picture at a spot. */
   vec4 artAt(highp vec2 at, highp vec2 artDx, highp vec2 artDy) {
@@ -176,42 +192,12 @@ export const FRAGMENT = `
     return textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy);
   }
 
-  /**
-   * The colour of a sheer side: that of the thing it belongs to, a little way in from its outline. It mixes nine spots, but
-   * leaves out what is much darker than the rest, which is the line drawn around the thing.
-   */
-  vec4 sideColour(Seen seen, highp vec2 artDx, highp vec2 artDy) {
-    highp mat2 cells = reliefSides.y * inPicture();
-    // Close up too, each spot is a patch of the picture and not one of its pixels, or the side would get stripes.
-    highp mat2 wide = 1.5 * mat2(reliefArt[1], reliefArt[2]) * cells;
-    if ( length(artDx) < length(wide[0]) ) artDx = wide[0];
-    if ( length(artDy) < length(wide[1]) ) artDy = wide[1];
-    vec4 spots[9];
-    float bright[9], mean = 0.0, count = 0.001;
-    for ( int i = 0; i < 9; i++ ) {
-      highp float along = 1.5 * float(i - 4), deep = 1.0 + (0.75 * float(((5 * i) + 7) % 9));
-      highp vec2 at = seen.outline + (cells * ((deep * seen.into) + (along * vec2(-seen.into.y, seen.into.x))));
-      float counts = (seen.solid * cellAt(at).b > 0.0) ? 1.0 : 0.0;
-      spots[i] = counts * artAt(at, artDx, artDy);
-      bright[i] = dot(spots[i].rgb, vec3(0.2126, 0.7152, 0.0722));
-      mean += bright[i];
-      count += counts;
-    }
-    mean = max(0.001, mean / count);
-    vec4 colour = 0.001 * artAt(seen.at, artDx, artDy); // For a tip too thin for any of the spots.
-    float total = 0.001;
-    for ( int i = 0; i < 9; i++ ) {
-      float share = clamp((2.0 * bright[i] / mean) - 1.0, 0.0, 1.0);
-      colour += share * spots[i];
-      total += share;
-    }
-    return vec4(seen.light * colour.rgb, colour.a) / total;
-  }
-
   /** The colour of what look() found. */
   vec4 colourOf(Seen seen, highp vec2 artDx, highp vec2 artDy) {
     vec4 colour = artAt(seen.at, artDx, artDy);
-    return (seen.side > 0.0) ? mix(colour, sideColour(seen, artDx, artDy), seen.side) : colour;
+    if ( seen.side <= 0.0 ) return colour;
+    vec4 paint = textureLod(reliefPaint, seen.outline + (inPicture() * (0.5 * seen.into)), 0.0);
+    return mix(colour, vec4(seen.light * paint.rgb, paint.a) / max(paint.a, 0.9), seen.side);
   }
 
   /** The colour of the picture seen at this pixel. */
@@ -233,10 +219,100 @@ export const FRAGMENT = `
   }
 `;
 
+/**
+ * Works out the colour of the sheer sides, once for each picture, in two steps. The result has the size of the picture in
+ * cells of the sheet, and for each cell near an outline the colour of the side there: that of the thing that it belongs to.
+ *
+ * 1. Of 45 spots just behind the outline, take the colour that most of them have, starting from the bright ones. So a crack, a
+ *    grid line or the dark line drawn around the thing make no difference.
+ * 2. Even that out along the outline with colours like it, so that it changes slowly, but not from a wall to its window.
+ */
+export const PAINT_VERTEX = `
+  out highp vec2 vPixel;
+  out highp vec2 vPicture;
+  void main() {
+    vPixel = vPicture = vec2(gl_VertexID % 2, gl_VertexID / 2);
+    gl_Position = vec4((2.0 * vPicture) - 1.0, 0.0, 1.0);
+  }`;
+
+const paint = main => `
+  ${SHARED}
+  ${LOOK}
+  uniform sampler2D sampler;           // the picture, and in the second step the result of the first
+  out vec4 paint;
+
+  /** How much two colours are alike, 0 to 1. */
+  float alike(vec3 one, vec3 other, float strict) {
+    vec3 off = (one - other) / (0.05 + dot(one, vec3(0.3333)));
+    return exp(-strict * dot(off, off));
+  }
+
+  /** The height of a spot. */
+  highp float heightAt(highp vec2 at) {
+    highp vec3 cell = cellAt(at);
+    return (cell.b < 0.0) ? cell.g : cell.r;
+  }
+
+  void main() {
+    paint = vec4(0.0);
+    highp vec3 side = sideAt(vPicture);
+    if ( side.z <= -3.0 ) return;
+    highp mat2 cells = inPicture();
+    highp vec2 outline = vPicture - (cells * (side.z * side.xy));
+    ${main}
+  }`;
+
+export const PAINT_FRAGMENTS = [paint(`
+    // Each spot is a patch of the picture and not one of its pixels. What is much higher or lower than the thing is not a part of it.
+    highp mat2 unit = reliefSides.y * cells, patches = 1.5 * mat2(reliefArt[1], reliefArt[2]) * unit;
+    highp float top = heightAt(outline + (cells * side.xy)), foot = heightAt(outline - (cells * side.xy));
+    vec4 spots[45];
+    vec4 sum = vec4(0.0);
+    float solidity = 0.0, count = 0.0;
+    for ( int i = 0; i < 45; i++ ) {
+      highp vec2 at = outline + (unit * (((1.5 + (1.25 * float(i / 9))) * side.xy) + (float((i % 9) - 4) * vec2(-side.y, side.x))));
+      spots[i] = vec4(0.0);
+      if ( abs(heightAt(at) - top) > 0.5 * abs(top - foot) ) continue;
+      vec4 spot = textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), patches[0], patches[1]);
+      spots[i] = vec4(spot.rgb / max(spot.a, 0.001), spot.a);
+      float bright = dot(spots[i].rgb, vec3(0.2126, 0.7152, 0.0722));
+      sum += spot.a * bright * bright * bright * bright * vec4(spots[i].rgb, 1.0);
+      solidity += spot.a;
+      count += 1.0;
+    }
+    vec3 most = sum.rgb / max(sum.a, 0.0000001);
+    for ( int step = 0; step < 4; step++ ) {
+      sum = vec4(0.0);
+      for ( int i = 0; i < 45; i++ ) sum += spots[i].a * alike(most, spots[i].rgb, 6.0) * vec4(spots[i].rgb, 1.0);
+      if ( sum.a > 0.000001 ) most = sum.rgb / sum.a;
+    }
+    paint = vec4(most, 1.0) * (solidity / max(count, 1.0));`),
+paint(`
+    vec4 own = textureLod(sampler, vPicture, 0.0), sum = own;
+    float total = 1.0;
+    for ( float way = -1.0; way < 2.0; way += 2.0 ) {
+      highp vec2 at = outline;
+      highp vec3 next = side;
+      for ( float i = 1.0; i < 15.0; i++ ) {
+        highp vec2 into = next.xy;
+        at += cells * (2.0 * reliefSides.y * way * vec2(-into.y, into.x));
+        next = sideAt(at);
+        if ( (next.z <= -3.0) || (dot(next.xy, into) < 0.2) ) break;
+        at -= cells * (next.z * next.xy);
+        vec4 there = textureLod(sampler, at + (cells * (0.5 * next.xy)), 0.0);
+        float share = alike(own.rgb / max(own.a, 0.001), there.rgb / max(there.a, 0.001), 5.0) * exp(-i * i / 90.0);
+        sum += share * there;
+        total += share;
+      }
+    }
+    paint = sum / total;`)];
+
 /** The values above, filled in just before a picture is drawn. */
 const UNIFORMS = {
   reliefHeights: null,
   reliefNear: null,
+  reliefFaces: null,
+  reliefPaint: null,
   reliefArt: [0, 0, 1, 0, 0, 1],
   reliefSheet: [0, 0, 1, 0, 0, 1],
   reliefQuad: Array(16).fill(0),

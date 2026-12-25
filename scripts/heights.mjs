@@ -212,8 +212,15 @@ const BESIDE = 1.5;
 /** ...and out to here they know which side of it they are on. */
 const AROUND = 3;
 
+/** Where an outline bends less than this (35 degrees), its sides are shaded as one curve. A sharper bend is a corner. */
+const CURVE = 0.82;
+
+/** How far that shading goes on along a straight stretch, in squares. */
+const BLEND = 0.6;
+
 /**
- * The edges of a part: where they start and end, and which way is into the part.
+ * The edges of a part: where they start and end, and which way is into the part: along the edge (inwards), and at both its
+ * ends, where that is halfway between the two edges that meet there unless they make a corner.
  * @param {[number, number][][]} rings    The part's outline and the holes in it
  */
 function edgesOf(rings) {
@@ -226,6 +233,14 @@ function edgesOf(rings) {
     });
     edges = edges.filter(({ length }) => length > 0);
     if ( (area < 0) !== (hole > 0) ) for ( const edge of edges ) edge.inwards = edge.inwards.map(value => -value);
+    const meet = ({ inwards: [ax, ay] }, { inwards: [bx, by] }) => {
+      const cos = (ax * bx) + (ay * by), size = Math.sqrt(2 + (2 * cos));
+      return (cos > CURVE) ? [(ax + bx) / size, (ay + by) / size] : [ax, ay];
+    };
+    for ( const [i, edge] of edges.entries() ) {
+      edge.start = meet(edge, edges.at(i - 1));
+      edge.end = meet(edge, edges[(i + 1) % edges.length]);
+    }
     return edges;
   });
 }
@@ -237,13 +252,13 @@ function edgesOf(rings) {
  * @param {number} top
  * @param {number} cols
  * @param {number} rows
- * @returns {Float32Array}
+ * @returns {{depth: Float32Array, nearest: Int32Array}}    With the number of the nearest edge, for cells nearer than AROUND
  */
 function depthInside(edges, left, top, cols, rows) {
-  const depth = new Float32Array(cols * rows).fill(AROUND * AROUND);
+  const depth = new Float32Array(cols * rows).fill(AROUND * AROUND), nearest = new Int32Array(cols * rows);
 
   // How far are the cells along the outline from it, squared?
-  for ( const { x1, y1, x2, y2, length } of edges ) {
+  for ( const [n, { x1, y1, x2, y2, length }] of edges.entries() ) {
     const dx = x2 - x1, dy = y2 - y1, slant = dy ? (AROUND * length) / Math.abs(dy) : Infinity;
     const first = Math.max(0, Math.floor(Math.min(y1, y2) - AROUND - top)), last = Math.min(rows - 1, Math.ceil(Math.max(y1, y2) + AROUND - top));
     for ( let row = first; row <= last; row++ ) {
@@ -253,7 +268,7 @@ function depthInside(edges, left, top, cols, rows) {
       for ( let col = start, i = (row * cols) + start; col <= end; col++, i++ ) {
         const x = left + col + 0.5, along = Math.min(1, Math.max(0, (((x - x1) * dx) + ((y - y1) * dy)) / (length * length)));
         const offX = x - x1 - (along * dx), offY = y - y1 - (along * dy), away = (offX * offX) + (offY * offY);
-        depth[i] = Math.min(depth[i], away);
+        if ( away < depth[i] ) { depth[i] = away; nearest[i] = n; }
       }
     }
   }
@@ -272,7 +287,42 @@ function depthInside(edges, left, top, cols, rows) {
       for ( ; col < next; col++, i++ ) depth[i] = (n % 2 ? 1 : -1) * Math.sqrt(depth[i]);
     }
   }
-  return depth;
+  return { depth, nearest };
+}
+
+/**
+ * Note down which way the sheer side near a cell faces, for its light and its colour. A side belongs to the higher one of what
+ * meets there: a raised part, or what lies around a pit. The cells of that near the side get to know it, and those right in
+ * front of it. If there are two, the one that goes up higher counts, or else the nearer one.
+ *
+ * What is noted is an arrow into the thing, across and down, with 128 for 0 and 127 for 1. Along a curve it turns evenly. Its
+ * length tells how deep in the thing the cell is: 0.5 is right at the side, 1 is AROUND.
+ * @param {object} notes
+ * @param {Uint8Array} notes.faces      Four numbers for each cell, of which these are the first two
+ * @param {Float32Array} notes.tops     How high the side goes that a cell has noted
+ * @param {number} notes.blend          BLEND, in cells
+ * @param {number} i                    The cell
+ * @param {ReturnType<typeof edgesOf>[number]} edge    The nearest edge of the part
+ * @param {number} x                    The middle of the cell
+ * @param {number} y
+ * @param {number} depth                How deep inside the part the cell is
+ * @param {number} own                  The height of the part there, and of what lies underneath
+ * @param {number} under
+ */
+function noteSide({ faces, tops, blend }, i, { x1, y1, x2, y2, length, inwards, start, end }, x, y, depth, own, under) {
+  const top = Math.max(own, under), away = Math.abs(depth), way = (own > under) ? 1 : -1, deep = way * (depth || 1) > 0 ? away : -away;
+  if ( (own === under) || (deep <= -BESIDE) ) return;
+  if ( top <= tops[i] ) {
+    const before = Math.abs((Math.hypot(faces[4 * i] - 128, faces[(4 * i) + 1] - 128) / 127) - 0.5) * 2 * AROUND;
+    if ( (top === tops[i]) ? (away >= before) : (depth < before + 0.25) ) return; // A lower one counts where its part covers the other side.
+  }
+  tops[i] = top;
+  const along = Math.min(length, Math.max(0, (((x - x1) * (x2 - x1)) + ((y - y1) * (y2 - y1))) / length));
+  const reach = Math.min(blend, length / 2), [bend, off] = (along < length / 2) ? [start, along] : [end, length - along];
+  const part = Math.min(1, off / reach), across = bend[0] + ((inwards[0] - bend[0]) * part), down = bend[1] + ((inwards[1] - bend[1]) * part);
+  const size = (127 * way * (0.5 + (deep / (2 * AROUND)))) / Math.hypot(across, down);
+  faces[4 * i] = 128 + Math.round(across * size);
+  faces[(4 * i) + 1] = 128 + Math.round(down * size);
 }
 
 /**
@@ -396,7 +446,8 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * @param {[number, number]} [map.origin] Where the areas' positions are measured from, in squares
  * @param {(cols: number, rows: number) => Float32Array} [map.ground]   The heights underneath the areas, if not all 0
  * @param {[number, number, number, number][]} [map.walls]   The walls that block sight: across and down of both ends, in squares
- * @returns {{sheet: Float32Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean}}
+ * @returns {{sheet: Float32Array, faces: Uint8Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean}}
+ *   faces: for each cell which way its sheer side faces, see noteSide
  *   walled: does any raised part belong to a wall that blocks sight?
  */
 export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [] }) {
@@ -407,6 +458,9 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( floor ) sheet[i] = sheet[i + 1] = floor[i / 4];
     sheet[i + 2] = -AROUND;
   }
+  const faces = new Uint8Array(sheet.length);
+  for ( let i = 0; i < faces.length; i += 4 ) faces[i] = faces[i + 1] = 128;
+  const notes = { faces, tops: new Float32Array(cols * rows).fill(-Infinity), blend: BLEND * cells };
 
   const away = walls.length ? lineDistances(walls, cols, rows, cells) : null;
   let walled = false;
@@ -420,7 +474,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
       const w = right - left, h = bottom - top;
       if ( (w <= 0) || (h <= 0) ) continue;
 
-      const depth = depthInside(edges, left, top, w, h);
+      const { depth, nearest } = depthInside(edges, left, top, w, h);
       const cell = { cellWidth: 1 / cells, cellHeight: 1 / cells };
       let rise = null;
       if ( shape === "stairs" ) {
@@ -451,6 +505,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           // What lies underneath here, and just outside the outline? That can be on the far side of an earlier area's side.
           const under = heightOf(sheet, i), from = base ?? under;
           const own = step ? step.back + (step.rise * rise[k]) : from + ((height - from) * (rise ? rise[k] : 1));
+          if ( deep < AROUND ) noteSide(notes, i / 4, edges[nearest[k]], left + x + 0.5, top + y + 0.5, deep, own, under);
           const beside = Math.abs(deep) < BESIDE;
           if ( (deep < 0) && !beside && (Math.abs(sheet[i + 2]) < BESIDE) ) continue; // Another side is nearer.
           const shared = (deep >= 0) && (Math.abs(sheet[i + 2]) < deep + 0.5);
@@ -470,7 +525,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( height < low ) low = height;
     else if ( height > high ) high = height;
   }
-  return { sheet, cols, rows, cells, low, high, walled };
+  return { sheet, faces, cols, rows, cells, low, high, walled };
 }
 
 /**

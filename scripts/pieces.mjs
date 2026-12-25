@@ -6,7 +6,7 @@
  */
 import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
 import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
-import { makeReliefShader } from "./shader.mjs";
+import { PAINT_FRAGMENTS, PAINT_VERTEX, makeReliefShader } from "./shader.mjs";
 import { clearSight, shapeSight } from "./sight.mjs";
 import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
 
@@ -19,6 +19,8 @@ const MOST_CELLS = 512;
  * @property {import("./view.mjs").Piece} piece
  * @property {PIXI.Texture} heights           Its sheet of heights
  * @property {string} source                  What its own heights were made from; empty when they are shared
+ * @property {PIXI.RenderTexture} [paint]     The colours of its sheer sides
+ * @property {{field: object, source: string}} [painted]    What those were made from
  * @property {boolean} cutOff                 Is it cut off at the edge of the map?
  * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
  * @property {() => void} onDestroyed         Clears up when Foundry removes the picture
@@ -125,6 +127,7 @@ function shape(mesh, settings) {
 
   relief.cutOff = liesOnMap(corners, canvas.dimensions.sceneRect);
   relief.piece = follows ? followingPiece(field, sheet) : standingPiece(settings);
+  if ( follows ) paintSides(mesh, relief);
   if ( ["rooted", "leaning"].includes(settings.shape) ) {
     if ( !relief.source || !isHeld(mesh) ) makeHeights(mesh, relief, settings, corners);
   }
@@ -140,6 +143,7 @@ function flatten(mesh) {
   if ( !relief ) return;
   reliefs.delete(mesh);
   clearHeights(relief);
+  relief.paint?.destroy(true);
   if ( mesh.destroyed ) return;
   mesh.off("destroyed", relief.onDestroyed);
   delete mesh._calculateBounds;
@@ -166,11 +170,11 @@ function isHeld(mesh) {
 /*  The heights of the map                      */
 /* -------------------------------------------- */
 
-/** Keep numbers on the graphics card: one or more for each cell. */
+/** Keep numbers on the graphics card: one or more for each cell, as bytes or half floats. */
 function numbersTexture(numbers, cols, rows, format, scaleMode) {
-  return new PIXI.Texture(PIXI.BaseTexture.fromBuffer(toHalfFloats(numbers), cols, rows, {
-    format, scaleMode, type: PIXI.TYPES.HALF_FLOAT, alphaMode: PIXI.ALPHA_MODES.NPM, mipmap: PIXI.MIPMAP_MODES.OFF,
-    resourceOptions: { unpackAlignment: 2 }
+  const type = (numbers instanceof Uint8Array) ? PIXI.TYPES.UNSIGNED_BYTE : PIXI.TYPES.HALF_FLOAT;
+  return new PIXI.Texture(PIXI.BaseTexture.fromBuffer((numbers instanceof Float32Array) ? toHalfFloats(numbers) : numbers, cols, rows, {
+    format, scaleMode, type, alphaMode: PIXI.ALPHA_MODES.NPM, mipmap: PIXI.MIPMAP_MODES.OFF, resourceOptions: { unpackAlignment: 2 }
   }));
 }
 
@@ -192,11 +196,13 @@ function makeField() {
   const map = mapHeights({ across, down, areas, origin, ground, walls });
   if ( !map.low && !map.high ) return;
   const near = nearbyHeights(map, (LEAN * strength) / distance);
+  const { FORMATS: { RGBA, RG }, SCALE_MODES: { LINEAR, NEAREST } } = PIXI;
   field = {
     ...map, source, near,
     sheet: null, // It is on the graphics card from here on, and takes up to 40 MB.
-    heights: numbersTexture(map.sheet, map.cols, map.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR),
-    nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
+    heights: numbersTexture(map.sheet, map.cols, map.rows, RGBA, LINEAR),
+    nearby: numbersTexture(near.range, near.cols, near.rows, RG, NEAREST),
+    faces: numbersTexture(map.faces, map.cols, map.rows, RGBA, LINEAR)
   };
 }
 
@@ -209,8 +215,7 @@ function sightWalls() {
 }
 
 function clearField() {
-  field?.heights.destroy(true);
-  field?.nearby.destroy(true);
+  if ( field ) for ( const name of ["heights", "nearby", "faces"] ) field[name].destroy(true);
   field = null;
 }
 
@@ -228,6 +233,49 @@ function pictureHeights(texture, cols, rows, black, white) {
   const drawing = new OffscreenCanvas(cols, rows).getContext("2d", { willReadFrequently: true });
   drawing.drawImage(texture.baseTexture.resource.source, 0, 0, cols, rows);
   return greyHeights(drawing.getImageData(0, 0, cols, rows).data, black, white);
+}
+
+/* -------------------------------------------- */
+/*  The colours of sheer sides                  */
+/* -------------------------------------------- */
+
+/** What works them out, one step after the other. */
+let painters = null;
+
+function makePainters() {
+  const head = "#version 300 es\nprecision highp float;\n";
+  return PAINT_FRAGMENTS.map(fragment => {
+    const shader = PIXI.Shader.from(head + PAINT_VERTEX, head + fragment, {});
+    const painter = new PIXI.Mesh(new PIXI.Geometry().addAttribute("aVertexPosition", Array(8).fill(0), 2), shader, undefined, PIXI.DRAW_MODES.TRIANGLE_STRIP);
+    painter.state.blend = false;
+    return painter;
+  });
+}
+
+/** Work out the colours of the sheer sides in a picture that follows the heights of the map, unless they are the same as before. */
+function paintSides(mesh, relief) {
+  const { texture } = mesh, { sheet, sides } = relief.piece;
+  const source = JSON.stringify([texture.baseTexture.uid, texture.frame, sheet]), { painted } = relief;
+  if ( (painted?.field === field) && ((painted.source === source) || isHeld(mesh)) ) return;
+  const [width, height] = [0, 1].map(i => Math.max(1, Math.ceil(Math.hypot(sheet[2 + (2 * i)] * field.cols, sheet[3 + (2 * i)] * field.rows))));
+  painters ??= makePainters();
+  const steps = painters.map(() => PIXI.RenderTexture.create({ width, height, scaleMode: PIXI.SCALE_MODES.LINEAR }));
+  for ( const [i, painter] of painters.entries() ) {
+    Object.assign(painter.shader.uniforms, {
+      sampler: i ? steps[i - 1] : texture, reliefArt: artIn(mesh), reliefSheet: sheet, reliefSides: sides,
+      reliefHeights: field.heights, reliefFaces: field.faces
+    });
+    canvas.app.renderer.render(painter, { renderTexture: steps[i], clear: true });
+  }
+  relief.paint?.destroy(true);
+  relief.paint = steps.pop();
+  relief.painted = { field, source };
+  for ( const step of steps ) step.destroy(true);
+}
+
+/** Where a picture is in its texture, for reliefArt in the shader. */
+function artIn({ uvs: [u0, v0, u1, v1, , , u3, v3] }) {
+  return [u0, v0, u1 - u0, v1 - v0, u3 - u0, v3 - v0];
 }
 
 /* -------------------------------------------- */
@@ -293,10 +341,12 @@ function place(mesh, uniforms) {
   const { left, top, right, bottom } = canvas.dimensions.sceneRect;
   const clip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty] : undefined;
   Object.assign(uniforms, shaderValues(relief.piece, mesh.vertexData, currentView(mesh), clip));
-  const [u0, v0, u1, v1, , , u3, v3] = mesh.uvs;
-  uniforms.reliefArt = [u0, v0, u1 - u0, v1 - v0, u3 - u0, v3 - v0];
+  const { WHITE } = PIXI.Texture, { nearby, faces } = relief.piece.follows ? field : { nearby: WHITE, faces: WHITE };
+  uniforms.reliefArt = artIn(mesh);
   uniforms.reliefHeights = relief.heights;
-  uniforms.reliefNear = relief.piece.follows ? field.nearby : PIXI.Texture.WHITE;
+  uniforms.reliefNear = nearby;
+  uniforms.reliefFaces = faces;
+  uniforms.reliefPaint = relief.paint ?? WHITE;
 }
 
 /** A leaning picture covers more of the screen, so Foundry must not skip drawing it as soon as its true place is off screen. */

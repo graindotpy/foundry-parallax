@@ -183,6 +183,32 @@ test("a step falls to its own back if the next one starts further on, and has a 
   assert.ok(jagged.sheet.every(value => Number.isFinite(value) && (value >= -3) && (value <= 6)));
 });
 
+/** The sheer side near a spot, as its cell knows it: the way into the thing it belongs to, in degrees (0 is right, 90 down), and how deep in it the cell is. */
+function sideNear({ faces, cols, cells }, x, y) {
+  const i = 4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells)), [across, down] = [(faces[i] - 128) / 127, (faces[i + 1] - 128) / 127];
+  const size = Math.hypot(across, down);
+  return size < 0.2 ? null : { way: Math.round((Math.atan2(down, across) * 180) / Math.PI), deep: (size - 0.5) * 6 };
+}
+
+test("a sheer side knows which way it faces, up to a corner, and whose it is", () => {
+  const box = heightsOf([{ height: 20, box: [3, 3, 4, 4] }]), at = (field, x, y) => sideNear(field, x, y)?.way;
+  assert.deepEqual([[3.02, 5], [6.98, 5], [5, 3.02], [5, 6.98]].map(([x, y]) => at(box, x, y)), [0, 180, 90, -90], "into the box");
+  assert.deepEqual([at(box, 3.02, 3.08), at(box, 3.08, 3.02), at(box, 2.98, 5), at(box, 5, 5), at(box, 2, 5)], [0, 90, 0, undefined, undefined]);
+  near(sideNear(box, 3.05, 5).deep, 1.5, 0.05); near(sideNear(box, 2.98, 5).deep, -0.5, 0.05);
+  const pit = heightsOf([{ height: -20, box: [3, 3, 4, 4] }]);
+  assert.deepEqual([at(pit, 2.98, 5), at(pit, 3.02, 5)], [180, 180], "into the floor around a pit");
+  const both = [{ height: 3, box: [1, 1, 4, 8] }, { height: 20, box: [5, 1, 1, 8] }];
+  for ( const areas of [both, both.toReversed()] ) assert.deepEqual([at(heightsOf(areas), 5.02, 5), at(heightsOf(areas), 4.98, 5)], [0, 0], "the wall and not the dais that ends there");
+});
+
+test("round a gentle bend a sheer side turns evenly", () => {
+  const round = heightsOf([{ height: 20, outline: Array.from({ length: 16 }, (_, i) => [5 + (3 * Math.cos((i * Math.PI) / 8)), 5 + (3 * Math.sin((i * Math.PI) / 8))]) }]);
+  for ( let angle = -175; angle < 180; angle += 3 ) {
+    const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)], away = 2.98 * Math.cos(((((angle + 360) % 22.5) - 11.25) * Math.PI) / 180) ** -1 * Math.cos(Math.PI / 16);
+    near(Math.abs(((sideNear(round, 5 + (away * cos), 5 + (away * sin)).way - angle + 540) % 360) - 180), 180, 4.5, `at ${angle}`);
+  }
+});
+
 test("a raised wall along one that blocks sight is known, with how far around it to look for the floor", () => {
   const wall = { height: 20, box: [4.9, 1, 0.2, 6] }, line = [[5, 1, 5, 7]];
   const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
