@@ -140,10 +140,14 @@ Hooks.on("canvasTearDown", clearScene);
 Hooks.on("refreshTile", shapeTile);
 
 Hooks.on("updateTile", (tile, changes) => {
-  if ( !(("flags" in changes) || ("levels" in changes)) || !tile.object ) return;
-  shapeTile(tile.object);
-  drawLabels();
+  if ( (("flags" in changes) || ("levels" in changes)) && tile.object ) shapeTile(tile.object);
 });
+
+// The names and boxes in the heights view go along with their tiles, of which many can change at once.
+const tilesChanged = foundry.utils.debounce(drawLabels, 100);
+for ( const change of ["create", "update", "delete"] ) {
+  Hooks.on(`${change}Tile`, tile => { if ( tile.parent?.isView ) tilesChanged(); });
+}
 
 Hooks.on("updateScene", (scene, changes) => {
   if ( !("flags" in changes) || !scene.isView ) return;

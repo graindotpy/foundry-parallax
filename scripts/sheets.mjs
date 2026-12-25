@@ -5,6 +5,7 @@
  * them along with everything else. Changes show on the canvas at once, and go away again if the window is closed
  * without saving.
  */
+import { drawLabels } from "./labels.mjs";
 import { AREA_SHAPES, MOD, TILE_SHAPES, heightAboveFloor, isOverhead, writePlan } from "./plan.mjs";
 import { shapeTile, tryScene } from "./pieces.mjs";
 
@@ -101,6 +102,12 @@ export function onCloseTileConfig(app) {
 
 let sceneFields = null;
 
+/** Show other settings for the scene on screen without saving them, on the map and in its heights view. */
+function showScene(flags) {
+  tryScene(flags);
+  drawLabels();
+}
+
 function makeSceneFields() {
   const { FilePathField, NumberField, SchemaField } = foundry.data.fields;
   const words = key => ({ label: `GSPX.${key}.Label`, hint: `GSPX.${key}.Hint` });
@@ -115,7 +122,7 @@ function makeSceneFields() {
 /** Add the tab to a scene's settings. */
 export function onRenderSceneConfig(app, root) {
   const scene = app.document;
-  if ( scene.isView ) tryScene(null); // The fields go back to what is saved, so the map has to as well.
+  if ( scene.isView ) showScene(null); // The fields go back to what is saved, so the map has to as well.
   const saved = scene.flags[MOD] ?? {};
   const { units } = scene.grid;
   const areas = foundry.utils.deepClone(saved.areas ?? []);
@@ -159,7 +166,7 @@ export function onRenderSceneConfig(app, root) {
   const tryOut = () => {
     if ( !scene.isView ) return;
     const form = new foundry.applications.ux.FormDataExtended(app.form);
-    tryScene({ ...saved, ...foundry.utils.expandObject(form.object).flags?.[MOD] });
+    showScene({ ...saved, ...foundry.utils.expandObject(form.object).flags?.[MOD] });
   };
   fill();
   section.addEventListener("change", tryOut);
@@ -167,7 +174,7 @@ export function onRenderSceneConfig(app, root) {
 
 /** Take back what was tried out and not saved. */
 export function onCloseSceneConfig(app) {
-  if ( app.document.isView ) tryScene(null);
+  if ( app.document.isView ) showScene(null);
 }
 
 /** Copy the plan of a scene as text, to keep it or to give it to Claude. */

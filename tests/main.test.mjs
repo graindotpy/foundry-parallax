@@ -37,8 +37,8 @@ class Scene {
   async updateEmbeddedDocuments(kind, changes) { return changes.map(({ _id, ...change }) => keep(this.tiles.get(_id), change)); }
 }
 
-const started = [], module = {};
-globalThis.Hooks = { on() {}, once: (name, run) => started.push(run) };
+const started = [], hooks = {}, module = {};
+globalThis.Hooks = { on: (name, run) => { (hooks[name] ??= []).push(run); }, once: (name, run) => started.push(run) };
 globalThis.foundry = { documents: { Scene }, utils: { debounce: run => run } };
 globalThis.game = {
   modules: new Map([[MOD, module]]), settings: { register() {}, get: () => 100 },
@@ -79,4 +79,19 @@ test("a plan that can't be saved as a whole changes nothing", async () => {
     await assert.rejects(api.apply(scene, plan), message, name);
     assert.deepEqual(api.read(scene), before, name);
   }
+});
+
+test("the heights view is drawn again when a tile on screen is made, moved or deleted", () => {
+  let drawn = 0;
+  Object.assign(globalThis, {
+    ui: {}, PIXI: { Container: class { destroy() {} } },
+    canvas: { ready: true, dimensions: {}, scene: { flags: {} }, tiles: { placeables: [] }, interface: { addChild: layer => { drawn++; return layer; } } }
+  });
+  const change = (kind, isView) => { for ( const run of hooks[`${kind}Tile`] ) run({ parent: { isView } }, { x: 300 }); return drawn; };
+  const kinds = ["create", "update", "delete"];
+  assert.deepEqual(kinds.map(kind => change(kind, true)), [0, 0, 0], "not while it is off");
+  api.showHeights();
+  assert.deepEqual(kinds.map(kind => change(kind, true)), [2, 3, 4]);
+  assert.deepEqual(kinds.map(kind => change(kind, false)), [4, 4, 4], "another scene");
+  api.showHeights(false);
 });
