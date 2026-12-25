@@ -4,7 +4,8 @@
  * Only how a picture is drawn changes. Tiles keep their place, size and settings, so walls, tokens, the grid, light and
  * selecting a tile all work as if everything were flat.
  */
-import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
+import { doorHeights, doorShape } from "./doors.mjs";
+import { besideDoor, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
 import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { makeReliefShader } from "./shader.mjs";
 import { clearSight, shapeSight } from "./sight.mjs";
@@ -22,6 +23,7 @@ const MOST_CELLS = 512;
  * @property {boolean} cutOff                 Is it cut off at the edge of the map?
  * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
  * @property {() => void} onDestroyed         Clears up when Foundry removes the picture
+ * @property {{foot: number, top: number}} [door]    For a door: from where to where it stands when it is closed
  */
 
 /** @type {Map<PrimarySpriteMesh, Relief>} */
@@ -71,12 +73,34 @@ export function shapeScene() {
   }
   // These include the copies that are drawn while a tile is dragged or its settings are open.
   for ( const { object: tile } of canvas.primary.tiles.values() ) shapeTile(tile);
-  shapeSight(field, currentView);
+  shapeSight(field, currentView, shapeDoors(), place);
 }
 
 /** Give a tile the heights in its settings. */
 export function shapeTile(tile) {
   if ( tile.mesh ) shape(tile.mesh, readTile(tile.document.flags[MOD], !liesOnFloor(tile.document, canvas.scene)));
+}
+
+/**
+ * Give the doors that have a picture a height to go with the walls beside them. Only on the level of the map: the doors of
+ * other levels stand on floors without heights.
+ * @returns {DoorMesh[]}    Those that are raised
+ */
+function shapeDoors() {
+  const { doors } = sceneSettings(), level = mapLevel(canvas.scene), raised = [];
+  const onMap = !level || (canvas.level?.id === level.id);
+  for ( const wall of canvas.walls.placeables ) {
+    if ( !wall.doorMeshes.size ) continue;
+    const heights = onMap ? doorHeights(wall.document, field?.doors[wall.id] ?? { floor: 0, wall: 0 }, doors) : null;
+    for ( const mesh of wall.doorMeshes ) {
+      shape(mesh, heights && doorShape(mesh, heights));
+      const relief = reliefs.get(mesh);
+      if ( !relief ) continue;
+      relief.door = heights;
+      raised.push(mesh);
+    }
+  }
+  return raised;
 }
 
 /** Forget the scene that is leaving the screen. */
@@ -180,8 +204,8 @@ function makeField() {
   const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
   const across = sceneWidth / size, down = sceneHeight / size;
   const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));
-  const walls = sightWalls();
-  const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength, walls,
+  const walls = sightWalls(), doors = canvas.scene.walls.filter(wall => wall.door).map(({ id, c }) => [id, inSquares(c)]);
+  const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength, walls, doors,
     picture ? [settings.picture, settings.white, settings.black] : null]);
   if ( field?.source === source ) return;
   clearField();
@@ -194,6 +218,7 @@ function makeField() {
   const near = nearbyHeights(map, (LEAN * strength) / distance);
   field = {
     ...map, source, near,
+    doors: Object.fromEntries(doors.map(([id, line]) => [id, besideDoor(map, line)])),
     sheet: null, // It is on the graphics card from here on, and takes up to 40 MB.
     heights: numbersTexture(map.sheet, map.cols, map.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR),
     nearby: numbersTexture(near.range, near.cols, near.rows, PIXI.FORMATS.RG, PIXI.SCALE_MODES.NEAREST)
@@ -289,6 +314,11 @@ function currentView(mesh) {
 function place(mesh, uniforms) {
   const relief = reliefs.get(mesh);
   if ( !relief ) return;
+  if ( relief.door ) {
+    // It can be on its way up or down.
+    const { base, height, low, high, foot } = standingPiece(doorShape(mesh, relief.door));
+    Object.assign(relief.piece, { base, height, low, high, foot });
+  }
   const { a, d, tx, ty } = canvas.stage.worldTransform;
   const { left, top, right, bottom } = canvas.dimensions.sceneRect;
   const clip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty] : undefined;

@@ -213,7 +213,7 @@ test("a door finds the raised walls that it stands between, and the lower one co
   assert.deepEqual(beside([]), { floor: 0, wall: 0 });
   assert.deepEqual(beside([{ height: 10, box: [0, 5, 10, 5] }]), { floor: 0, wall: 0 }, "a platform along it is no wall");
   assert.deepEqual(beside([left, right], [4, 5, 4, 5]), { floor: 0, wall: 0 }, "no length");
-  assert.deepEqual(beside([left, right], [14, 5, 16, 5]), { floor: 0, wall: 0 }, "off the map");
+  assert.deepEqual(beside([{ ...left, box: [0, 0, 1, 10] }, right], [14, 5, 16, 5], [[0, 0, 0, 10]]), { floor: 0, wall: 0 }, "off the map");
   const slanted = { height: 20, outline: [[[1.9, 2.1], [2.1, 1.9], [4.1, 3.9], [3.9, 4.1]], [[5.9, 6.1], [6.1, 5.9], [8.1, 7.9], [7.9, 8.1]]] };
   assert.deepEqual(beside([slanted], [4, 4, 6, 6], [[2, 2, 4, 4], [6, 6, 8, 8]]), { floor: 0, wall: 20 }, "at a slant");
 });

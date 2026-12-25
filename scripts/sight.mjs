@@ -7,9 +7,10 @@
  * is. Only the wall's own pixels change: never the floor behind it, and never what tokens can see.
  *
  * The guide is a picture of the screen that says for each pixel with a raised wall on it where on the ground that bit of
- * wall is, and how far around it to look for the floor beside it. Filters use it to correct what is seen now (the
- * vision mask), what was seen before (the fog) and the light.
+ * wall is, and how far around it to look for the floor beside it. Raised doors are on it too. Filters use it to correct what
+ * is seen now (the vision mask), what was seen before (the fog) and the light.
  */
+import { onGuide } from "./doors.mjs";
 import { placeOnSheet } from "./heights.mjs";
 import { LOOK } from "./shader.mjs";
 import { followingPiece, shaderValues } from "./view.mjs";
@@ -108,7 +109,7 @@ const filterFragment = ({ seenOnly, tint }) => `precision highp float;
 
 /* -------------------------------------------- */
 
-/** What is in use on the scene on screen, or null: the guide, and what each filter was added to. */
+/** What is in use on the scene on screen, or null: the guide with the walls and doors on it, and what each filter was added to. */
 let active = null;
 
 let Guide = null;
@@ -191,26 +192,31 @@ function makeFilter({ seenOnly = false, tint = false, keepsSeen = false }, guide
 }
 
 /**
- * Show raised walls whole on the scene on screen, if it has any.
+ * Show raised walls and doors whole on the scene on screen, if it has any.
  * @param {object|null} field               The heights of the map, from makeField in pieces.mjs
  * @param {() => import("./view.mjs").View} currentView
+ * @param {DoorMesh[]} doors                The doors that are raised
+ * @param {(mesh: DoorMesh, values: object) => void} place    Fills in the values of the shader for one of them
  */
-export function shapeSight(field, currentView) {
-  if ( active?.field === field ) return;
-  clearSight();
-  if ( !field?.walled ) return;
+export function shapeSight(field, currentView, doors, place) {
+  const walled = field?.walled ? field : null;
+  if ( (active?.walled !== walled) || !(walled || doors.length) ) clearSight();
+  if ( !walled && !doors.length ) return;
+  active ??= start(walled && wallsOnGuide(walled, currentView), walled);
+  for ( const { mesh } of active.doors ) mesh.destroy();
+  active.doors = doors.map(door => onGuide(door, place));
+  for ( const { mesh } of active.doors ) active.guide.addChild(mesh);
+}
 
+/** The part of the guide with the raised walls of the map on it. */
+function wallsOnGuide(field, currentView) {
   const { sceneRect, size } = canvas.dimensions;
   const piece = followingPiece(field, placeOnSheet(field, [0, 0, sceneRect.width, 0, sceneRect.width, sceneRect.height, 0, sceneRect.height].map(value => value / size)));
   const geometry = new PIXI.Geometry().addAttribute("aVertexPosition", [0, 0, 1, 0, 1, 1, 0, 1], 2).addIndex([0, 1, 2, 0, 2, 3]);
   const shader = PIXI.Shader.from(GUIDE_VERTEX, GUIDE_FRAGMENT, { reliefHeights: field.heights, reliefNear: field.nearby, guideMap: [0, 0, 1, 1], guideSquare: 1 });
   const mesh = new PIXI.Mesh(geometry, shader);
   mesh.state.blend = false;
-
-  Guide ??= makeGuideClass();
-  const guide = canvas.hidden.addChildAt(new Guide(), 0);
-  guide.addChild(mesh);
-  guide.fill = () => {
+  const fill = () => {
     const view = currentView();
     const { a, tx, ty } = canvas.stage.worldTransform;
     const [left, top, width, height] = [(sceneRect.x * a) + tx, (sceneRect.y * a) + ty, sceneRect.width * a, sceneRect.height * a];
@@ -219,6 +225,15 @@ export function shapeSight(field, currentView) {
     Object.assign(shader.uniforms, values, { guideMap: [left, top, width, height], guideSquare: size * a });
     return JSON.stringify(values);
   };
+  return { mesh, fill };
+}
+
+/** Add the guide and the filters that go by it. */
+function start(walls, walled) {
+  Guide ??= makeGuideClass();
+  const guide = canvas.hidden.addChildAt(new Guide(), 0);
+  if ( walls ) guide.addChild(walls.mesh);
+  guide.fill = () => [walls, ...active.doors].map(part => part?.fill()).join();
 
   const { width, height } = canvas.app.renderer.screen;
   const seen = PIXI.RenderTexture.create({ width, height, resolution: guide.renderTexture.resolution, scaleMode: PIXI.SCALE_MODES.NEAREST });
@@ -229,8 +244,8 @@ export function shapeSight(field, currentView) {
     container.filterArea ??= canvas.app.renderer.screen;
     return { container, filter, area };
   });
-  active = { field, guide, seen, added };
   canvas.masks.vision.renderDirty = true;
+  return { walled, guide, seen, added, doors: [] };
 }
 
 /** Go back to how Foundry does it. */
