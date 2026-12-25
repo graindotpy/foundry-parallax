@@ -90,8 +90,10 @@ async function save(scene, flags, tiles) {
  *   go back to
  * @throws {Error} With everything that is wrong with the plan, or why it couldn't be saved
  */
-async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
+async function apply(scene, plan, { replace = false, dryRun = false, ...others } = {}) {
   scene = findScene(scene);
+  const [key] = Object.keys(others); // Such as a misspelt dryRun, with which the plan would be saved.
+  if ( key ) throw new Error(game.i18n.format("GSPX.Problem.Unknown", { item: "apply", key, known: "replace, dryRun" }));
   const before = read(scene);
   let change;
   try { change = changePlan(scene, mapOf(scene), plan, { replace }); }

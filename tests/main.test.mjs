@@ -61,6 +61,13 @@ test("a plan is saved on the scene and its tiles", async () => {
   assert.deepEqual(api.read(scene), before);
 });
 
+test("a dry run saves nothing, and a misspelt one isn't taken for a real one", async () => {
+  const scene = new Scene(), before = api.read(scene), { saved, added } = await api.apply(scene, plan, { dryRun: true });
+  assert.deepEqual([saved, added, api.read(scene)], [false, ["Slab"], before]);
+  await assert.rejects(api.apply(scene, plan, { dryrun: true }), /no setting called dryrun\. It can have replace, dryRun/);
+  assert.deepEqual(api.read(scene), before);
+});
+
 test("a plan that can't be saved as a whole changes nothing", async () => {
   const gone = async () => { throw new Error("the connection is gone"); };
   const troubles = {
