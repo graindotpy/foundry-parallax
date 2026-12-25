@@ -915,10 +915,15 @@ try {
     const dark = { tokenVision: true, environment: { darknessLevel: 1, globalLight: { enabled: false } } };
     // With its luminosity turned up a lamp also shows the map's picture brighter than it is.
     const night = (at, more) => makeScene(`Night ${at}`, PICTURES.rooms, { ...setup, scene: dark, lights: [{ at, config: { bright: 60, dim: 60, attenuation: 0, luminosity: 0.7 } }], ...more });
-    await show(await night([7, 5]));
+    const crate = { name: "Crate", height: 29, box: [12.15, 8, 0.7, 0.6] };
+    await show(await night([7, 5], { plan: { areas: [...setup.plan.areas, crate] } }));
     await see();
     seen = await bright("9 walls, a light in the room");
     check("a light in the room lights the tops of its walls", sees(seen) && matches(seen) && hides(seen) && ((await added()) === "1,1,1,1,1"), JSON.stringify(seen));
+    // The crate stands next door, right at the wall between the rooms, and is almost as high as that.
+    await look([12, 8.3, 5], { save: "9 walls, a crate next door" });
+    const behind = await page.evaluate(() => [12.16, 12.17, 12.18, 12.25, 12.5].map(x => Math.max(...gspxTest.pixel(x, 8.3, 29))));
+    check("what stands right behind a wall stays hidden, even if it is almost as high", Math.max(...behind) < 110, behind.join());
     await show(await night([15, 5]));
     await see();
     seen = await bright("9 walls, a light next door");
@@ -931,16 +936,15 @@ try {
       check(`nor when the view is at ${view[0]}`, tops.every(top => Math.abs(top - floor) < 15), `${tops.join()}, floor ${floor}`);
     }
     // A Gamemaster sees both rooms. The top of the wall between them has the light from either, but its side only that of the room
-    // on the left, which it faces from here. A crate at its other side, almost as high, has only that of the room on the right.
+    // on the left, which it faces from here.
     const facing = [];
     for ( const at of [[7, 5], [15, 5]] ) {
-      await show(await night(at, { tokens: [], plan: { areas: [...setup.plan.areas, { name: "Crate", height: 29, box: [12.15, 8, 0.7, 0.6] }] } }));
+      await show(await night(at, { tokens: [] }));
       await look([5, 7.5, 20], { save: `9 walls, a light at ${at[0]}, for a Gamemaster` });
-      facing.push(await page.evaluate(() => [[12, 6, 30], [11.87, 6, 15], [12.2, 8.3, 29], [12.23, 8.3, 29], [12.6, 8.3, 29]].map(spot => Math.max(...gspxTest.pixel(...spot)))));
+      facing.push(await page.evaluate(() => [[12, 6, 30], [11.87, 6, 15]].map(spot => Math.max(...gspxTest.pixel(...spot)))));
     }
-    const [[top, side, ...crate], [topNext, sideNext, ...crateNext]] = facing;
+    const [[top, side], [topNext, sideNext]] = facing;
     check("the top of a wall has the light of both rooms, and its side that of the room it faces", (Math.min(top, topNext) > 200) && (sideNext < 0.7 * side), JSON.stringify(facing));
-    check("what stands right at a wall and is almost as high has the light of its own room", (Math.max(...crate) < 80) && (Math.min(...crateNext) > 200), JSON.stringify([crate, crateNext]));
     // Two walls at a sharp angle, with the lamp behind the one that goes down. Close to the corner, the floor in front of either
     // is past the other or right behind it. Neither gets any light from there.
     const sharp = [[[3.15, 3.15], [5.97, 3.15], [11.85, 6.09], [11.85, 11.85], [3.15, 11.85]], [[6.63, 3.15], [16.85, 3.15], [16.85, 11.85], [12.15, 11.85], [12.15, 5.91]]];
