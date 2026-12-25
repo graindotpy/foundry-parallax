@@ -450,20 +450,24 @@ export const WALL_ROWS = Object.freeze(["ends", "thick", "corners", "top", "firs
 const MOST_OTHERS = 4;
 
 /**
- * For each of these boxes, the numbers of the ones that can touch it. It is one of them too, and a long one can be in there twice.
- * @param {[number, number, number, number][]} boxes    The left, top, right and bottom of each, in squares
+ * For each of these lines, the numbers of the ones that can touch it. It is one of them too.
+ * @param {number[][]} lines    Across and down of both ends of each, in squares
  */
-function closeTo(boxes) {
-  const cells = new Map(), size = 2;
-  const places = boxes.map(box => {
-    const [left, top, right, bottom] = box.map(value => Math.floor(value / size)), list = [];
-    for ( let y = top; y <= bottom; y++ ) for ( let x = left; x <= right; x++ ) list.push(`${x},${y}`);
+function closeTo(lines) {
+  const cells = new Map(), size = 2, cell = value => Math.floor(value / size);
+  const places = lines.map(([x1, y1, x2, y2]) => {
+    // In each row of cells only the part of the line that is there, or a long one that slants would be in very many far from it.
+    const list = [], across = down => x1 + ((x2 - x1) * Math.min(1, Math.max(0, (down - y1) / ((y2 - y1) || 1e-9))));
+    for ( let y = cell(Math.min(y1, y2) - MEETS); y <= cell(Math.max(y1, y2) + MEETS); y++ ) {
+      const from = across((y * size) - MEETS), to = across(((y + 1) * size) + MEETS);
+      for ( let x = cell(Math.min(from, to) - MEETS); x <= cell(Math.max(from, to) + MEETS); x++ ) list.push(`${x},${y}`);
+    }
     return list;
   });
   for ( const [n, list] of places.entries() ) {
     for ( const place of list ) cells.has(place) ? cells.get(place).push(n) : cells.set(place, [n]);
   }
-  return places.map(list => list.flatMap(place => cells.get(place)));
+  return places.map(list => [...new Set(list.flatMap(place => cells.get(place)))]);
 }
 
 /**
@@ -495,8 +499,7 @@ function nearestLines(lines, cols, rows, cells) {
  *   straight on. Others: the pieces that it meets, at both ends, each with that angle
  */
 function cutWalls(walls) {
-  const around = ([x1, y1, x2, y2]) => [Math.min(x1, x2) - MEETS, Math.min(y1, y2) - MEETS, Math.max(x1, x2) + MEETS, Math.max(y1, y2) + MEETS];
-  const close = closeTo(walls.map(around)), pieces = walls.flatMap((wall, n) => {
+  const close = closeTo(walls), pieces = walls.flatMap((wall, n) => {
     const [x1, y1, x2, y2] = wall, length = Math.hypot(x2 - x1, y2 - y1), dx = (x2 - x1) / (length || 1), dy = (y2 - y1) / (length || 1), cuts = [];
     for ( const [a, b, c, d] of close[n].map(k => walls[k]) ) {
       // How far both ends of the other wall are from this one, and how far along it.
@@ -515,11 +518,11 @@ function cutWalls(walls) {
   });
 
   const ends = pieces.flatMap(({ line: [x1, y1, x2, y2] }) => [[x1, y1, x2 - x1, y2 - y1], [x2, y2, x1 - x2, y1 - y2]]);
-  for ( const [n, list] of closeTo(ends.map(([x, y]) => around([x, y, x, y]))).entries() ) {
+  for ( const [n, list] of closeTo(ends.map(([x, y]) => [x, y, x, y])).entries() ) {
     const [x, y, dx, dy] = ends[n], { corners, others } = pieces[n >> 1], second = n % 2;
-    for ( const k of new Set(list) ) {
+    for ( const k of list ) {
       const next = ends[k];
-      if ( (k === n) || (Math.abs(next[0] - x) > 2 * MEETS) || (Math.abs(next[1] - y) > 2 * MEETS) ) continue;
+      if ( (k >> 1 === n >> 1) || (Math.abs(next[0] - x) > 2 * MEETS) || (Math.abs(next[1] - y) > 2 * MEETS) ) continue;
       const angle = Math.atan2((next[2] * dy) - (next[3] * dx), (next[2] * dx) + (next[3] * dy)), wide = Math.abs(angle);
       if ( wide < 0.1 ) continue; // They lie on each other.
       others[second].push({ piece: k >> 1, angle: wide });
@@ -621,7 +624,9 @@ function joinTops(walls, table) {
     if ( width(piece) >= width(table[numbers.get(piece.n) - 1]) ) numbers.set(piece.n, i + 1);
   }
   for ( const piece of table ) {
-    const met = walls[piece.n].others.map(list => list.filter(other => numbers.has(other.piece))), own = Math.max(...piece.wide);
+    // Those that go straight on come last: they don't lie on this one. A very short one can meet it with both of its ends.
+    const met = walls[piece.n].others.map(list => list.filter(other => numbers.has(other.piece)).sort((a, b) => a.angle - b.angle)
+      .filter((other, i, all) => all.findIndex(({ piece }) => piece === other.piece) === i)), own = Math.max(...piece.wide);
     // Up to the far side of the other wall, or the tip of the corner.
     const past = met.map(list => Math.max(0, ...list.filter(({ angle }) => angle <= GOES_ON).map(other => {
       const across = Math.max(...table[numbers.get(other.piece) - 1].wide);

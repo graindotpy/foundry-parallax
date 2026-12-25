@@ -92,8 +92,8 @@ const BESIDE = "0.09", PIXELS = "2.5";
 /** How far in front of the side of a wall to look at the floor: a cell more, because the spot on the guide is that far in. */
 const AHEAD = "0.13";
 
-/** Where walls meet, over how far one goes out at the edge of its top, in squares, and how close to its end that can be. */
-const MEET = "0.04", NEAR = "0.6";
+/** Where walls meet, over how far one goes out at the edge of its top, in squares. */
+const MEET = "0.04";
 
 /**
  * Looks at spots around the wall: three on either side of it, or all around a thick one or a pillar. They go by the line that
@@ -275,10 +275,8 @@ const filterFragment = what => `#version 300 es
         lookAround(wall, spot, pixel);
         most = counts();
         all = most * found();
-        // The others that it meets, if one of its ends is near.
-        float along = dot(spot - wall.start, wall.along);
+        // The others that it meets at its ends, if one of them lies here.
         for ( int end = 0; end < 2; end++ ) {
-          if ( ((end == 0) ? along - wall.thick.z : wall.thick.w - along) > ${NEAR} * mapPlace.z ) continue;
           vec4 others = texelFetch(wallTexture, ivec2(number, 4 + end), 0);
           for ( int i = 0; (i < 4) && (others[i] > 0.0); i++ ) {
             Wall other = readWall(int(others[i]) - 1);

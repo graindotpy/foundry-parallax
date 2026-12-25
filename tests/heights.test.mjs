@@ -416,6 +416,13 @@ test("where walls meet, the top of each goes on to the far side of the others, a
   goesOn(one, 0, 0.241, "along"); goesOn(other, 0.241, 0, "slanting");
   const [straight] = tops([{ height: 20, box: [0.9, 4.9, 8.2, 0.2] }], [[1, 5, 5, 5], [5, 5, 9, 5]], [[2, 5]]);
   goesOn(straight, 0, 0, "goes straight on"); assert.equal(straight.meets[1].length, 1);
+  // There is only room for four: the one that goes straight on is left out first, because it doesn't lie on this one.
+  const star = [180, 0, 60, 90, 120, 270].map(turn => [5, 5, 5 + (4 * Math.cos((turn * Math.PI) / 180)), 5 + (4 * Math.sin((turn * Math.PI) / 180))]);
+  const [west, east, ...others] = tops([{ height: 20, outline: star.map(([, , x, y]) => { // A strip along each of them.
+    const [dx, dy] = [(5 - y) / 40, (x - 5) / 40];
+    return [[5 - dx, 5 - dy], [x - dx, y - dy], [x + dx, y + dy], [5 + dx, 5 + dy]];
+  }) }], star, star.map(([, , x, y]) => [(x + 5) / 2, (y + 5) / 2]));
+  assert.deepEqual([west.meets[0], east.meets[0]], Array(2).fill(others.map(({ number }) => number).sort()));
 });
 
 test("a map with very many walls is quick to work out", () => {
@@ -423,6 +430,10 @@ test("a map with very many walls is quick to work out", () => {
   const started = performance.now();
   mapHeights({ across: 80, down: 80, cells: 8, walls, areas: [{ shape: "level", height: 20, parts: [[[[1, 0.9], [3, 0.9], [3, 1.1], [1, 1.1]]]] }] });
   assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`); // It takes half a second, and took 6 s when each wall was compared with all others.
+  // Long ones that cross. They took 11 s when each was compared with all that are somewhere in the box around it.
+  const long = Array.from({ length: 200 }, (_, i) => (i % 2) ? [i / 2, 0.5, 99 - (i / 2), 99.5] : [99 - (i / 2), 0.5, i / 2, 99.5]), again = performance.now();
+  mapHeights({ across: 100, down: 100, cells: 4, walls: long, areas: [] });
+  assert.ok(performance.now() - again < 4000, `${Math.round(performance.now() - again)} ms`);
 });
 
 test("a thin wall is whole up to the platform that it meets, and no part of a platform is a wall", () => {

@@ -975,12 +975,22 @@ try {
     await look([4, 5, 8], { save: "9 walls, a thick one that parts" });
     const down = await page.evaluate(() => Array.from({ length: 41 }, (_, i) => Math.max(...gspxTest.pixel(2.7, 4.8 + (i * 0.01), 30))));
     const between = down.filter(value => (value > 0.1 * down[0]) && (value < 0.9 * down[0])).length;
-    check("the seen part of a top ends right where another wall goes on, and softly", (Math.min(...down.slice(0, 18)) > 150) && (Math.max(...down.slice(24)) < 60) && between, down.join());
+    check("the seen part of a top ends right where another wall goes on, and softly", (Math.min(...down.slice(0, 18)) > 150) && (Math.max(...down.slice(24)) < 60) && (between > 1), down.join());
     const thick = await page.evaluate(() => [2.6, 2.7, 2.8, 2.9, 3, 3.08].map(x => [4.05, 4.2, 4.4, 4.6, 4.8, 4.95].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
     check("the top of a thick wall is seen whole", Math.min(...thick.flat()) > 150, JSON.stringify(thick));
     // The corner of the passage's wall lies right in the side of the one around the rooms.
     const across = await page.evaluate(() => Array.from({ length: 33 }, (_, i) => Math.max(...gspxTest.pixel(3.15, 3.96 + (i * 0.0025), 15))));
     check("the side of a wall has no bright line where the corner of another one lies in it", Math.max(...across) - Math.min(...across) < 15, across.join());
+
+    // A very thick wall that ends at the one at the top. Right of it the token can't see that one, but this one's own top is whole.
+    await show(await makeScene("Walls with a buttress", PICTURES.rooms, {
+      ...setup, walls: [...WALLS, [7, 3, 7, 6]], tokens: [{ ...setup.tokens[0], at: [4, 7] }], scene: { tokenVision: true },
+      plan: { areas: [...setup.plan.areas, { name: "Buttress", height: 30, box: [6.2, 3.1, 1.6, 2.9] }] }
+    }));
+    await see();
+    await look([5, 5, 10], { save: "9 walls, a very thick one that ends at another" });
+    const [meets, right] = await page.evaluate(() => [[6.3, 6.6, 6.9, 7.1, 7.4, 7.55, 7.65, 7.75], [7.9, 8, 9]].map(across => across.flatMap(x => [2.9, 3, 3.1].map(y => Math.max(...gspxTest.pixel(x, y, 30))))));
+    check("where a very thick wall ends at another, its top is whole, and nothing past it is seen", (Math.min(...meets) > 150) && (Math.max(...right) < 60), JSON.stringify([meets, right]));
 
     // A thin wall that meets a thick block, a pillar with walls around it, and one so close to the wall between the rooms that it
     // leans over it.
