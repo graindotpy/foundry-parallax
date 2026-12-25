@@ -14,52 +14,52 @@ export const areaOf = ring => ring.reduce((sum, [x, y], i) => sum + (ring.at(i -
 /** On which side of a line a spot is: above 0 is to its right on the map, seen from its start. */
 const sideOf = ({ from, to }, [x, y]) => ((to[0] - from[0]) * (y - from[1])) - ((to[1] - from[1]) * (x - from[0]));
 
-const same = (a, b) => (a[0] === b[0]) && (a[1] === b[1]);
-
-/** Is a spot on a line, between its ends, as closely as the grid can tell? */
-function isOn(line, spot) {
-  const { from, to } = line, dx = to[0] - from[0], dy = to[1] - from[1], long = Math.hypot(dx, dy);
-  const along = ((spot[0] - from[0]) * dx) + ((spot[1] - from[1]) * dy);
-  return (along > 0) && (along < long * long) && (Math.abs(sideOf(line, spot)) < 0.75 * long) && !same(spot, from) && !same(spot, to);
-}
-
-/** Where two lines meet, for each of them, apart from its own ends. */
-function meetings(a, b) {
-  const onA = [b.from, b.to].filter(spot => isOn(a, spot)), onB = [a.from, a.to].filter(spot => isOn(b, spot));
-  if ( onA.length || onB.length ) return [onA, onB];
-  const [start, end] = [sideOf(b, a.from), sideOf(b, a.to)], [first, last] = [sideOf(a, b.from), sideOf(a, b.to)];
-  if ( (start * end >= 0) || (first * last >= 0) ) return [[], []];
-  const crossing = [0, 1].map(axis => Math.round(a.from[axis] + ((a.to[axis] - a.from[axis]) * (start / (start - end)))));
-  return [a, b].map(line => [crossing].filter(spot => !same(spot, line.from) && !same(spot, line.to)));
-}
-
-/** Cut lines wherever they meet, until two of them only ever have an end in common, or everything. */
+/**
+ * Cut lines wherever they meet, so that two of them only ever have an end in common, or everything.
+ *
+ * Where they cross is rounded to the grid, which moves them a little. No line may get to the other side of an end or a crossing
+ * by that, so each line that runs through the square of one step around such a spot is led through the spot itself. The
+ * squares cover the grid without overlapping: what is right between two of them belongs to the one further right or down.
+ */
 function cutLines(lines) {
-  const box = line => Object.assign(line, {
-    left: Math.min(line.from[0], line.to[0]), right: Math.max(line.from[0], line.to[0]),
-    top: Math.min(line.from[1], line.to[1]), bottom: Math.max(line.from[1], line.to[1]), cuts: []
-  });
-  for ( let cut = true; cut; ) {
-    cut = false;
-    lines = lines.map(box).sort((a, b) => a.left - b.left);
-    for ( const [i, a] of lines.entries() ) {
-      for ( let j = i + 1; (j < lines.length) && (lines[j].left <= a.right + 1); j++ ) {
-        const b = lines[j];
-        if ( (b.top > a.bottom + 1) || (b.bottom < a.top - 1) ) continue;
-        const [onA, onB] = meetings(a, b);
-        a.cuts.push(...onA);
-        b.cuts.push(...onB);
-      }
+  // They go from left to right here, so that two lines on top of each other are always cut in the same way.
+  const sorted = lines.map(({ from, to, kind }) => {
+    const back = (from[0] - to[0] || from[1] - to[1]) > 0;
+    return { from: back ? to : from, to: back ? from : to, back, kind, top: Math.min(from[1], to[1]), bottom: Math.max(from[1], to[1]) };
+  }).sort((a, b) => a.from[0] - b.from[0]);
+
+  const found = new Map(sorted.flatMap(({ from, to }) => [from, to]).map(spot => [String(spot), spot]));
+  for ( const [i, a] of sorted.entries() ) {
+    for ( let j = i + 1; (j < sorted.length) && (sorted[j].from[0] < a.to[0]); j++ ) {
+      const b = sorted[j];
+      if ( (b.top >= a.bottom) || (b.bottom <= a.top) ) continue;
+      const start = sideOf(b, a.from), end = sideOf(b, a.to);
+      if ( (start * end >= 0) || (sideOf(a, b.from) * sideOf(a, b.to) >= 0) ) continue;
+      // This has to be exact, because of the crossings that are right between two squares.
+      const whole = BigInt(Math.abs(start) + Math.abs(end)), spot = [0, 1].map(axis => {
+        const long = a.to[axis] - a.from[axis], [near, part] = (long < 0) ? [a.to[axis], end] : [a.from[axis], start];
+        return near + Number(((2n * BigInt(Math.abs(long)) * BigInt(Math.abs(part))) + whole) / (2n * whole));
+      });
+      found.set(String(spot), spot);
     }
-    lines = lines.flatMap(line => {
-      if ( !line.cuts.length ) return [line];
-      cut = true;
-      const { from, to, kind } = line, far = spot => ((spot[0] - from[0]) * (to[0] - from[0])) + ((spot[1] - from[1]) * (to[1] - from[1]));
-      const spots = [from, ...line.cuts.sort((a, b) => far(a) - far(b)), to];
-      return spots.slice(1).map((spot, i) => ({ from: spots[i], to: spot, kind })).filter(part => !same(part.from, part.to));
-    });
   }
-  return lines;
+
+  const spots = [...found.values()].sort((a, b) => a[0] - b[0]);
+  let first = 0;
+  return sorted.flatMap(line => {
+    const { from, to, back, kind, top, bottom } = line, dx = to[0] - from[0], dy = to[1] - from[1], through = [];
+    // How far to a side a square may be from a line that runs through it, and from one that only touches its top left corner.
+    const most = (Math.abs(dx) + Math.abs(dy)) / 2, corner = (dx - dy) / 2;
+    while ( spots[first][0] < from[0] ) first++;
+    for ( let i = first; (i < spots.length) && (spots[i][0] <= to[0]); i++ ) {
+      const [x, y] = spots[i], side = sideOf(line, spots[i]);
+      if ( (y < top) || (y > bottom) || ((Math.abs(side) >= most) && (side !== corner)) ) continue;
+      through.push({ spot: spots[i], far: (x * dx) + (y * dy) });
+    }
+    through.sort((a, b) => a.far - b.far);
+    if ( back ) through.reverse();
+    return through.slice(1).map(({ spot }, i) => ({ from: through[i].spot, to: spot, kind }));
+  });
 }
 
 /**
@@ -71,7 +71,7 @@ function cutLines(lines) {
 export function joinRings(rings, cut = []) {
   const lines = [rings, cut].flatMap((list, kind) => list.flatMap(ring => {
     const spots = ring.map(point => point.map(value => Math.round(value * STEPS)));
-    return spots.map((from, i) => ({ from, to: spots[(i + 1) % spots.length], kind })).filter(({ from, to }) => !same(from, to));
+    return spots.map((from, i) => ({ from, to: spots[(i + 1) % spots.length], kind })).filter(({ from, to }) => String(from) !== String(to));
   }));
 
   // Lines on top of each other become one, with how often they go from its left end to its right end, less how often they go
@@ -110,24 +110,26 @@ export function joinRings(rings, cut = []) {
 
   // Follow them round. Where two parts touch, the sharpest turn inwards keeps them apart.
   const found = [];
-  for ( const first of kept ) {
-    if ( first.done ) continue;
+  for ( let line of kept ) {
+    if ( line.done ) continue;
     const ring = [];
-    let line = first;
-    do {
+    while ( !line.done ) {
       line.done = true;
       ring.push(line.from.map(value => value / STEPS));
       const { from, to } = line, dx = to[0] - from[0], dy = to[1] - from[1];
       const turn = ({ to: [x, y] }) => Math.atan2((dx * (y - to[1])) - (dy * (x - to[0])), (dx * (x - to[0])) + (dy * (y - to[1])));
       line = leaving.get(String(to)).reduce((best, next) => (turn(next) > turn(best) ? next : best));
-    } while ( line !== first );
+    }
     const corner = ring.reduce((best, [x, y], i) => ((x - ring[best][0] || y - ring[best][1]) < 0 ? i : best), 0);
     found.push([...ring.slice(corner), ...ring.slice(0, corner)]);
   }
   return found;
 }
 
-/** The places where the outsides of two edges face each other and are closer together than this, as outlines. */
+/**
+ * The places where the outsides of two edges face each other and are closer together than this, as outlines. They reach over
+ * both edges by a hair, so that no crack is left along those when they are filled.
+ */
 function gapsIn(rings, width) {
   const edges = rings.flatMap(ring => ring.map((from, i) => {
     const to = ring[(i + 1) % ring.length], long = Math.hypot(to[0] - from[0], to[1] - from[1]);
@@ -153,11 +155,15 @@ function gapsIn(rings, width) {
       const edgeOf = from + (((to - from) * (width - first)) / (last - first));
       if ( first > width ) from = edgeOf;
       if ( last > width ) to = edgeOf;
-      found.push([at(a, from), at(b, from), at(b, to), at(a, to)]);
+      const over = ([x, y], hair) => [x + (hair * way[1]), y - (hair * way[0])], hair = 3 / STEPS;
+      found.push([over(at(a, from), -hair), over(at(b, from), hair), over(at(b, to), hair), over(at(a, to), -hair)]);
     }
   }
   return found;
 }
+
+/** Only the rings that aren't too small to draw something this wide. */
+const large = (rings, width) => rings.filter(ring => Math.abs(areaOf(ring)) > width * width);
 
 /**
  * Fill the gaps that are narrower than this, such as the wedge that is left open where two lines meet end to end.
@@ -165,7 +171,7 @@ function gapsIn(rings, width) {
  * @param {number} width
  * @returns {[number, number][][]}
  */
-export const closeGaps = (rings, width) => joinRings([...rings, ...gapsIn(rings, width)]);
+export const closeGaps = (rings, width) => large(joinRings([...rings, ...gapsIn(rings, width)]), width);
 
 /** The other way round: leave out what is thinner than this, such as the slivers beside something that was cut off. */
-export const dropSlivers = (rings, width) => joinRings(rings, gapsIn(rings.map(ring => ring.toReversed()), width));
+export const dropSlivers = (rings, width) => large(joinRings(rings, gapsIn(rings.map(ring => ring.toReversed()), width)), width);

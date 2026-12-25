@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { distanceToLine, inRing } from "../scripts/heights.mjs";
 import { areaFor, growRing, outlinesAt, underWalls, wallsArea } from "../tools/outlines.mjs";
 import { areaOf, closeGaps, joinRings } from "../tools/outlines/join.mjs";
 
@@ -197,6 +198,60 @@ test("a wall painted over a raised thing is reported, and can be cut off it", ()
   assert.ok(cut.outline[0].every(([, y]) => y <= 1.22));
   assert.ok(Math.abs(areaOf(cut.outline[0]) - (0.77 * Math.PI * 0.501 * 0.501)) < 0.005);
   assert.deepEqual(underWalls({ ...map, walls: [] }, area, { across: 20, down: 20, cut: true }), { area, notes: [] });
+});
+
+/** The same numbers from 0 to 1 each time. */
+const dice = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const edgesOf = rings => rings.flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
+const isBeside = (edges, [x, y], away) => edges.every(([from, to]) => distanceToLine(x, y, from, to) > away);
+const covers = (rings, [x, y]) => (rings.filter(ring => inRing(ring, x, y)).length % 2) === 1;
+
+/** Do two edges of these outlines cross, or lie on top of each other? */
+function isTangled(rings) {
+  const edges = edgesOf(rings), sideOf = ([ax, ay], [bx, by], [x, y]) => Math.sign(((bx - ax) * (y - ay)) - ((by - ay) * (x - ax)));
+  const cross = ([a, b], [c, d]) => (sideOf(a, b, c) * sideOf(a, b, d) < 0) && (sideOf(c, d, a) * sideOf(c, d, b) < 0);
+  return (new Set(edges.map(edge => String([...edge].sort()))).size < edges.length)
+    || edges.some((edge, i) => edges.slice(i + 1).some(other => cross(edge, other)));
+}
+
+/** Does an outline turn right back somewhere, around next to nothing? */
+const hasCrack = rings => rings.some(ring => ring.some(([x, y], i) => {
+  const [[ax, ay], [bx, by]] = [ring.at(i - 1), ring[(i + 1) % ring.length]].map(end => [end[0] - x, end[1] - y]);
+  return Math.abs(Math.atan2((ax * by) - (ay * bx), (ax * bx) + (ay * by))) < 0.05;
+}));
+
+test("no crack is left along a gap that was closed", () => {
+  assert.ok(!hasCrack(outlineOf([wall([[7.5, 0.75], [1.5, 1.5], [3.6, 1.5]]), wall([[1, 1], [3.2, 1.49]])])));
+});
+
+test("the outlines of a heap of walls cover those and nothing else, and never cross", () => {
+  const random = dice(1), spot = () => [1 + (8 * random()), 1 + (8 * random())];
+  for ( let heap = 0; heap < 20; heap++ ) {
+    // Eight walls between ten spots, so that many share an end or lie on top of each other.
+    const spots = Array.from({ length: 10 }, spot), pick = () => spots[Math.floor(10 * random())];
+    const lines = Array.from({ length: 8 }, () => [pick(), pick(), pick(), pick()]);
+    const rings = outlineOf(lines.map((line, i) => wall(line, { joint: i % 3 })));
+    assert.ok(!isTangled(rings) && !hasCrack(rings), `heap ${heap}`);
+    const stretches = lines.flatMap(line => line.slice(1).map((to, i) => [line[i], to])).filter(([from, to]) => from !== to);
+    for ( const [from, to] of stretches ) {
+      for ( const part of [0.1, 0.5, 0.9] ) assert.ok(covers(rings, [0, 1].map(axis => from[axis] + ((to[axis] - from[axis]) * part))), `heap ${heap}`);
+    }
+    const beside = Array.from({ length: 200 }, spot).filter(at => isBeside(stretches, at, 0.25));
+    assert.ok((beside.length > 50) && !beside.some(at => covers(rings, at)), `heap ${heap}`);
+  }
+});
+
+test("outlines are joined without a mistake even where nearly everything touches", () => {
+  // Triangles so tiny that all their corners and crossings are rounded, to a hundred thousandth of a square.
+  const random = dice(1), spot = () => [12 * random(), 12 * random()], times = (rings, by) => rings.map(ring => ring.map(point => point.map(value => value * by)));
+  for ( let heap = 0; heap < 300; heap++ ) {
+    const rings = Array.from({ length: 5 }, () => Array.from({ length: 3 }, () => spot().map(Math.floor))).map(ring => (areaOf(ring) < 0 ? ring.reverse() : ring));
+    const joined = times(joinRings(times(rings, 1e-5)), 1e5).map(ring => ring.map(point => point.map(Math.round)));
+    assert.ok(!isTangled(joined), `heap ${heap}`);
+    for ( const at of Array.from({ length: 20 }, spot).filter(at => isBeside(edgesOf(rings), at, 1)) ) {
+      assert.equal(covers(joined, at), rings.some(ring => inRing(ring, ...at)), `heap ${heap}`);
+    }
+  }
 });
 
 test("outlines are joined exactly, however they touch", () => {

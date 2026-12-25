@@ -159,10 +159,8 @@ export function wallsArea(level, { across, down, size, grow = 0, doors }) {
     const openings = (doors === "raised") ? wall.openings.filter(isWindow) : wall.openings;
     return paintWall({ ...wall, openings }, { size, least });
   });
-  let rings = closeGaps(joinRings(paint), least);
-  if ( !doors ) rings = dropSlivers(joinRings(rings, doorways.flatMap(paintDoor)), least);
-  if ( grow ) rings = closeGaps(joinRings(rings.map(ring => growRing(ring, areaOf(ring) < 0 ? -grow : grow))), least);
-  const outline = rings.filter(ring => Math.abs(areaOf(ring)) > least * least).map(ring => tidy(ring, CLOSER));
+  let rings = dropSlivers(joinRings(closeGaps(joinRings(paint), least), doors ? [] : doorways.flatMap(paintDoor)), least);
+  if ( grow ) rings = dropSlivers(closeGaps(joinRings(rings.map(ring => growRing(ring, areaOf(ring) < 0 ? -grow : grow))), least), least);
 
   if ( doorways.length ) {
     const where = doorways.map(({ name, at, radius }) => `${name} at ${at.map(inWords)}, ${inWords(2 * radius)} squares wide`).join("; ");
@@ -177,7 +175,7 @@ export function wallsArea(level, { across, down, size, grow = 0, doors }) {
   if ( closed.length ) {
     notes.push(`Closed walls, which stay on the ground inside: ${closed.join("; ")}. If one is a solid block, list it as an area of its own after the walls.`);
   }
-  return { area: { name: "Walls", height: 0, outline }, notes };
+  return { area: { name: "Walls", height: 0, outline: rings.map(ring => tidy(ring, CLOSER)) }, notes };
 }
 
 /* -------------------------------------------- */
@@ -257,7 +255,7 @@ export function underWalls(level, area, { across, down, cut = false }) {
   if ( !under.length ) return { area, notes: [] };
   const where = under.map(({ spot, covered }) => `${spot} (${Math.round(100 * covered)}%)`).join("; ");
   if ( !cut ) return { area, notes: [`A painted wall lies over part of it: ${where}. --cut leaves that part out.`] };
-  const parts = under.flatMap(({ left }) => left).filter(ring => Math.abs(areaOf(ring)) > least * least).map(ring => tidy(ring, CLOSER));
+  const parts = under.flatMap(({ left }) => left).map(ring => tidy(ring, CLOSER));
   return {
     area: { ...rest, outline: circle ? parts : [...others, ...parts], ...(circle && others.length ? { circle: others } : {}) },
     notes: [`Cut off along the painted walls: ${where}.`]
@@ -317,7 +315,7 @@ function main() {
   const show = ({ area, notes }) => { console.log(JSON.stringify(area)); notes.forEach(note => console.error(note)); };
   if ( values.walls ) {
     const found = wallsArea(level, { across: width, down: height, size, grow, doors: values.doors });
-    if ( !found.area.outline.length ) throw new Error(`There are no painted walls on "${level.label}".`);
+    if ( !found.area.outline.length ) throw new Error(`There are no painted walls on "${level.label}", or they are too thin to raise.`);
     show(found);
   }
   for ( const spot of spots ) {

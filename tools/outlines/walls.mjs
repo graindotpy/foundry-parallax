@@ -140,8 +140,8 @@ function placeOn(line, [x, y]) {
   return place;
 }
 
-/** What is left of a wall's line between its openings, apart from bits that are shorter than this. */
-function linesBetween({ line, loop }, openings, least) {
+/** What is left of a wall's line between its openings. */
+function linesBetween({ line, loop }, openings) {
   let whole = loop ? [...line, line[0]] : line;
   const long = whole.slice(1).reduce((sum, point, i) => sum + stretch(whole[i], point).long, 0), cuts = [];
   if ( loop ) {
@@ -154,7 +154,7 @@ function linesBetween({ line, loop }, openings, least) {
   const lines = [];
   let from = 0;
   for ( const { at, radius } of cuts.sort((a, b) => (a.at - a.radius) - (b.at - b.radius)) ) {
-    if ( at - radius - from > least ) lines.push(partOf(whole, from, at - radius));
+    if ( at - radius > from ) lines.push(partOf(whole, from, at - radius));
     from = Math.max(from, at + radius);
   }
   return lines;
@@ -184,7 +184,7 @@ export function paintDoor({ name, at, way }) {
  * @param {Wall} wall
  * @param {object} options
  * @param {number} [options.size]         How wide it is painted, if the tool doesn't know it
- * @param {number} options.least          What is thinner or shorter than this can't be drawn
+ * @param {number} options.least          What is thinner than this can't be drawn
  * @returns {[number, number][][]}        In pieces that overlap or touch. They go round clockwise on the map.
  */
 export function paintWall(wall, { size = UNKNOWN_WALL, least }) {
@@ -198,7 +198,7 @@ export function paintWall(wall, { size = UNKNOWN_WALL, least }) {
   });
   if ( !open.length ) return paintLine(wall.line, paint, { joint, loop: wall.loop });
   return [
-    ...linesBetween(wall, open, least).flatMap(line => paintLine(line, paint, { joint })),
+    ...linesBetween(wall, open).flatMap(line => paintLine(line, paint, { joint })),
     ...open.filter(isWindow).flatMap(({ name: kind, at, way, radius }) => {
       const { long, ...pane } = PANES[kind], [start, first, last, end] = [-radius, -long, long, radius].map(by => along(at, way, by));
       return [[start, first], [last, end]].flatMap(post => paintLine(post, paint)).concat(paintLine([first, last], { ...paint, ...pane }));

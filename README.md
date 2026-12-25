@@ -199,10 +199,11 @@ else the size has to come from the picture. Positions match a picture of the who
 of an object, it says where, and how much of the object that is.
 
 With `--walls` it prints one area with everything that is painted as a wall, to a hundredth of a square. Corners are cut
-off, pointed or round as they are on the map. Walls that touch or cross are one outline, with holes for the rooms, and a
-gap that is too narrow to draw is closed. Windows stay in the wall, but it is left open for doors and their posts. The
-tool lists those doors: which picture, where, and how wide. It lists the walls that go back to their start too, because
-one can be a solid block: give that an area of its own, after the walls, with the outer one of its two outlines.
+off, pointed or round as they are on the map. Walls that touch or cross are one outline, with holes for the rooms. A gap
+that is too narrow to draw is closed, and a bit of wall that is too thin is left out. Windows stay in the wall, but it is
+left open for doors and their posts. The tool lists those doors: which picture, where, and how wide. It lists the walls
+that go back to their start too, because one can be a solid block: give that an area of its own, after the walls, with the
+outer one of its two outlines.
 
 | | |
 | --- | --- |
