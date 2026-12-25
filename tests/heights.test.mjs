@@ -218,6 +218,15 @@ test("big maps get coarser cells and stay within the limit", () => {
   }
 });
 
+test("the sheet of a long, thin map isn't longer than every graphics card can hold", () => {
+  for ( const [across, down] of [[200, 10], [10, 200], [204.7, 10]] ) {
+    const { cols, rows, cells } = heightsOf([], across, down);
+    assert.ok(Math.max(cols, rows) <= 4096, `${across} by ${down}: ${cols} by ${rows}`);
+    assert.ok(Math.max(cols, rows) + Math.max(across, down) > 4096, `${across} by ${down} could have more than ${cells} cells`);
+  }
+  assert.equal(cellsPerSquare(6000, 1), 1);
+});
+
 test("flat ground far from anything raised or lowered is known to be flat", () => {
   const field = heightsOf([{ height: 100, box: [2, 2, 1, 1] }, { height: -100, box: [20, 10, 1, 1] }], 30, 20);
   const { cols, rows, range } = nearbyHeights(field, 0.1 / 5);

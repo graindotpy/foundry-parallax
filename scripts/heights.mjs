@@ -9,6 +9,9 @@
 const MOST_CELLS = 2_500_000;
 const FINEST = 32;
 
+/** The most cells along one side of the sheet: there are graphics cards that can't hold a longer picture. */
+const LONGEST = 4096;
+
 /* -------------------------------------------- */
 /*  How a piece rises                           */
 /* -------------------------------------------- */
@@ -249,7 +252,8 @@ export function labelSpot(rings, above = []) {
 
 /** How finely to divide a map of this many squares into cells: the number of cells along one side of a square. */
 export function cellsPerSquare(across, down) {
-  return Math.min(FINEST, Math.max(1, Math.floor(Math.sqrt(MOST_CELLS / (across * down)))));
+  const most = Math.min(LONGEST / Math.ceil(Math.max(across, down)), Math.sqrt(MOST_CELLS / (across * down)));
+  return Math.min(FINEST, Math.max(1, Math.floor(most)));
 }
 
 /** Cells this near a sheer side have the height on both sides of it, so that the side is exactly at the outline... */
