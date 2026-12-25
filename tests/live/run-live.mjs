@@ -616,7 +616,11 @@ try {
   });
 
   await group("API", async () => {
-    const other = await makeScene("Other", PICTURES.floor, { tiles: [{ src: PICTURES.chain, at: [1, 1, 3, 1], elevation: 20 }], tokens: [{ name: "GSPX Ghoul", at: [5, 5], src: PICTURES.token }] });
+    // In v14 the first and the last of these tiles sit on their corner, and the one between them on its middle.
+    const other = await makeScene("Other", PICTURES.floor, {
+      tiles: [{ src: PICTURES.chain, at: [1, 1, 3, 1], elevation: 20 }, { src: PICTURES.rug, at: [6, 8, 4, 2], rotation: 90 }, { src: PICTURES.rock, at: [12, 8, 4, 2], rotation: 90 }],
+      tokens: [{ name: "GSPX Ghoul", at: [5, 5], src: PICTURES.token }]
+    });
     const got = await page.evaluate(async ([MOD, id]) => {
       const { api } = game.modules.get(MOD), scene = game.scenes.get(id), flags = () => JSON.stringify([scene.flags[MOD] ?? null, scene.tiles.contents[0].flags[MOD] ?? null]);
       const plan = { areas: [{ name: "Pit", height: -40, box: [4, 4, 3, 3] }], tiles: [{ tile: "chain.png", shape: "level", height: 25 }] };
@@ -646,6 +650,8 @@ try {
       return seen;
     }, [MOD, other]);
     check("a scene that isn't on screen can be read: its size, tiles and places", !got.onScreen && (String(got.empty.size) === "20,15") && (String(got.empty.tiles[0].at) === "1,1,3,1") && got.empty.tiles[0].overhead, JSON.stringify(got.empty));
+    const places = got.empty.tiles.map(({ at, rotation = 0 }) => `${at} turned ${rotation}`).join("; ");
+    check("a turned tile is read back where it lies, whether it sits on its middle or its corner", places === "1,1,3,1 turned 0; 6,8,4,2 turned 90; 12,8,4,2 turned 90", places);
     check("a dry run reports and saves nothing", !got.dry.saved && (got.dry.added.join() === "Pit") && (got.afterDry === "[null,null]"), JSON.stringify([got.dry, got.afterDry]));
     check("a plan is used, with a warning for the token that stands on lowered floor", got.applied.saved && (got.after.areas[0].height === -40) && (got.after.tiles[0].height === 25) && /GSPX Ghoul stands on Pit/.test(got.applied.warnings[0]), JSON.stringify(got.applied.warnings));
     check("every mistake is named at once, and nothing is saved", ["9 x 9", "A: it needs a height", "A: it needs an outline", 'Pit: height can\'t be "deep"', "nope.png: there is no such tile"].every(w => got.mistake.includes(w)) && got.afterMistake, got.mistake);
