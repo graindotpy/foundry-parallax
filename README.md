@@ -78,11 +78,12 @@ pictures.
   area of height 0.
 - A chain or a beam that runs from a wall up to something higher is a `leaning` tile: `base` is the height of its lower end
   and `height` that of its upper end. If its foot is painted on the floor too, give that an area that leans along.
-- The sides of a `level` or `leaning` area get the colour of the strip of the picture just inside the outline, and the
-  sides of a pit that of the ground around it. The dark line drawn around the thing doesn't count. So put the outline on
-  the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
-  toothed rim or a row of studs outside it: they stay on the ground as the foot. If a side comes out in the wrong colour,
-  such as that of the windows in a rim, move the outline a tenth of a square.
+- The sides of a `level` or `leaning` area get the colour that most of the picture has in the strip just inside the
+  outline, an eighth of a square wide, and the sides of a pit that of the ground around it. The dark line drawn around the
+  thing doesn't count, and neither do cracks. So put the outline on the outer edge of that line, to a hundredth of a
+  square: for a pillar, take a picture three squares wide. Leave feet, a toothed rim or a row of studs outside it: they
+  stay on the ground as the foot. If a side comes out in the wrong colour, such as that of the windows in a rim, move the
+  outline a tenth of a square.
 - **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Leave
   doors, and the wall right around them, on the ground. Where a raised part runs along a wall that blocks sight, and is
   nowhere thicker than a square from it, it counts as a wall: players see it, and light falls on it, as on the floor
@@ -207,10 +208,16 @@ else the size has to come from the picture. Positions match a picture of the who
   a sheer side hold the height on both sides of it and how far away it is, so it is drawn exactly at its outline however
   close the view is. A second sheet with the lowest and highest height around each square lets the shader skip flat
   ground. `rooted` and `leaning` tiles get a sheet of their own from the see-through parts of their picture.
-- A sheer side takes its colour from nine spots in the picture, 0.02 to 0.14 squares behind its outline. Spots that are
-  much darker than the others are left out, because they are the line drawn around the thing. A side gets darker towards
-  its foot, and is a little lighter where it faces the top left of the map. A slope keeps the picture's own colours,
-  however steep it is.
+- One side for each cell isn't enough where several things meet, such as a flight of stairs that ends at a wall, or two
+  walls that are a tenth of a square apart. At those places a small third sheet keeps the outline of each thing on its own,
+  up to four of them.
+- The colour of the sheer sides is worked out once for each picture: for every bit of an outline the colour that most of
+  the strip behind it has, 0.03 to 0.13 squares in, and then evened out along the outline. So a crack, a grid line or the
+  dark line drawn around the thing doesn't run down its side as a stripe. What is left of that line outside the outline
+  doesn't show either: less than 0.03 squares from a foot, the floor is that of a little further out. A side gets darker
+  towards its foot, and is a little lighter where it faces the top left of the map. That changes evenly round a gentle
+  bend, and at once at a corner of more than about 35 degrees. A slope keeps the picture's own colours, however steep it
+  is.
 - Foundry hides what lies past a wall that blocks sight, and such a wall is mostly drawn along the middle of a painted
   one. So `scripts/sight.mjs` draws a guide the size of the screen, which says for each pixel with a raised wall on it
   where that bit of wall is on the ground. Filters on the vision mask, the explored fog and the light use it to give

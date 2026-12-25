@@ -18,8 +18,9 @@ export const LEAN = 0.1;
 export const DEEPEST = -0.9;
 
 /**
- * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. This is about
- * half the width of a drawn line.
+ * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. The floor less
+ * than one and a half times this far from its foot is that of a little further out. This is about half the width of a drawn
+ * line.
  */
 const BEHIND = 0.02;
 

@@ -64,21 +64,32 @@ export const LOOK = `
     return reliefCentre.zw + ((place - reliefCentre.zw) / (1.0 + lean));
   }
 
-  /**
-   * The same as cellAt, for a place between four cells where the sides of several areas meet. The areas are told apart there,
-   * from the top one down. The first one that has the spot inside its outline is what is there, and the nearest side is its
-   * own or that of an area above it.
-   */
-  highp vec3 layersAt(highp vec2 at, highp vec3 cell) {
+  /** The number of the place between the four cells around a spot of the sheet, if the areas are told apart there, or -1. */
+  int placeAt(highp vec2 at, out highp vec2 between) {
     ivec2 last = textureSize(reliefHeights, 0) - 2;
     highp vec2 spot = (at * vec2(last + 2)) - 0.5, first = clamp(floor(spot), vec2(0.0), vec2(last));
+    between = clamp(spot - first, 0.0, 1.0);
     ivec2 number = ivec2((255.0 * texelFetch(reliefFaces, ivec2(first), 0).ba) + 0.5);
-    int place = number.x + (256 * number.y) - 1;
+    return number.x + (256 * number.y) - 1;
+  }
+
+  /** The height of one of the areas at such a place, from the top one down, and how many cells deep inside its outline it is. */
+  highp vec2 layerAt(int place, int layer, highp vec2 between) {
+    highp vec2 at = vec2(2 * (place % 256), (8 * (place / 256)) + (2 * layer)) + 0.5 + between;
+    return textureLod(reliefLayers, at / vec2(textureSize(reliefLayers, 0)), 0.0).rg;
+  }
+
+  /**
+   * The same as cellAt, for a place between four cells where the sides of several areas meet. The first area that has the spot
+   * inside its outline is what is there, and the nearest side is its own or that of an area above it.
+   */
+  highp vec3 layersAt(highp vec2 at, highp vec3 cell) {
+    highp vec2 between;
+    int place = placeAt(at, between);
     if ( place < 0 ) return cell;
-    highp vec2 between = vec2(2 * (place % 256), 8 * (place / 256)) + 0.5 + clamp(spot - first, 0.0, 1.0), size = vec2(textureSize(reliefLayers, 0));
     highp vec3 above = vec3(0.0, 0.0, -3.0), own = vec3(0.0, 0.0, -1.0);
     for ( int i = 0; i < 4; i++ ) {
-      highp vec2 layer = textureLod(reliefLayers, (between + vec2(0.0, 2.0 * float(i))) / size, 0.0).rg;
+      highp vec2 layer = layerAt(place, i, between);
       if ( layer.g < 0.0 ) {
         if ( (own.b < 0.0) && (layer.g > above.b) ) above.rb = layer;
       }
@@ -136,6 +147,34 @@ export const LOOK = `
     return (size < 0.2) ? vec3(0.0, 0.0, -3.0) : vec3(way / size, (size - 0.5) * 6.0);
   }
 
+  /**
+   * The same for the spot of an outline where a line of sight went into a side. Right beside something higher, such as the wall
+   * that a step ends at, the sheet knows only the side of that. Then this goes a little along the step, to where that is known.
+   */
+  highp vec3 sideMet(inout highp vec2 outline) {
+    highp vec3 side = sideAt(outline);
+    highp vec2 between, into = vec2(0.0);
+    int place = placeAt(onSheet(outline), between);
+    if ( (abs(side.z) < 0.03) || (place < 0) ) return side;
+    highp float nearest = 1.0;
+    for ( int i = 0; i < 4; i++ ) {
+      highp float away = abs(layerAt(place, i, between).g);
+      if ( away >= nearest ) continue;
+      nearest = away;
+      into.x = layerAt(place, i, vec2(1.0, between.y)).g - layerAt(place, i, vec2(0.0, between.y)).g;
+      into.y = layerAt(place, i, vec2(between.x, 1.0)).g - layerAt(place, i, vec2(between.x, 0.0)).g;
+    }
+    highp vec2 along = vec2(-into.y, into.x) / max(0.01, length(into));
+    highp float towards = dot(along, side.xy);
+    if ( abs(towards) < 0.1 ) return side; // It is the one that is known.
+    highp mat2 cells = inPicture();
+    highp vec2 there = outline - (cells * (4.0 * sign(towards) * along));
+    highp vec3 own = sideAt(there);
+    if ( own.z < -1.0 ) return side;
+    outline = there - (cells * (own.z * own.xy));
+    return own;
+  }
+
   /** What is seen at a pixel. */
   struct Seen {
     highp vec2 at;        // the spot of the picture
@@ -182,37 +221,42 @@ export const LOOK = `
     }
 
     // It went into a sheer side, and not into a steep slope, if an outline was crossed there with its foot below the line of
-    // sight. The top is above that then. An edge runs through the pixel if this is right at the top or the foot of a side, or
-    // if the line of sight came past one through a narrow gap.
+    // sight. The top is above that then.
     bool sheer = (narrow > 0.0) && (abs(met.w) < 0.5) && (before.x < 0.0);
-    highp float side = sheer ? clamp((met.x * away) - 0.25, 0.0, 1.0) : 0.0;
-    edge = edge || ((gap < narrow) && (abs(met.w) > gap));
-    edge = edge || ((side < 1.0) ? (abs(met.w) < narrow) : (-before.x * away < 0.7));
+    Seen seen = Seen(spotAt(place, lean), 0.0, vec2(0.0), vec2(0.0), 1.0);
+    seen.outline = seen.at;
+    highp float across = 0.0, drop = max(met.y, met.z) - met.x, off = (1.5 * reliefSides.y) - abs(met.w);
+    if ( sheer || ((drop > 0.0) && (off > 0.0)) ) {
+      seen.into = sheer ? sideMet(seen.outline).xy : sideAt(seen.at).xy;
+      // How many pixels a lean of 1 is straight across the side. A side that is almost in line with the middle of the screen is
+      // thinner than a pixel there, however high it is.
+      across = abs(dot((onSheet(place) - onSheet(reliefCentre.zw)) * vec2(textureSize(reliefHeights, 0)), seen.into)) / reliefSides.x;
+      if ( sheer ) seen.side = clamp((met.x * across) - 0.25, 0.0, 1.0);
+      // The picture may still show the line drawn around the thing right at its foot, because outlines can be a little off. So
+      // less than 0.03 squares from the foot of a side that is seen, the floor is that of up to 0.045 squares away.
+      if ( drop > 0.0 ) seen.at -= inPicture() * (1.5 * max(0.0, off) * clamp((drop * across) - 0.25, 0.0, 1.0) * seen.into);
+    }
 
-    Seen seen = Seen(spotAt(place, lean), side, vec2(0.0), vec2(0.0), 1.0);
-    // The picture may still show the edge of the thing right at its foot, because outlines can be a little off. So the floor
-    // there is that of a hundredth of a square away.
-    highp float drop = max(met.y, met.z) - met.x, off = (0.5 * reliefSides.y * min(1.0, drop * away)) - abs(met.w);
-    if ( (side > 0.0) || (off > 0.0) ) {
+    // An edge runs through the pixel if this is right at the top or the foot of a side, or if the line of sight came past one
+    // through a narrow gap.
+    edge = edge || ((gap < narrow) && (abs(met.w) > gap));
+    edge = edge || ((seen.side < 1.0) ? (abs(met.w) < narrow) : (-before.x * across < 0.7));
+
+    if ( seen.side > 0.0 ) {
+      // How high up the side this is. The height of its foot is that of the floor along a square of it, because beside stairs
+      // the light would jump at every step.
       highp mat2 cells = inPicture();
-      seen.outline = seen.at;
-      seen.into = sideAt(seen.at).xy;
-      if ( off > 0.0 ) seen.at -= cells * (off * seen.into);
-      if ( side > 0.0 ) {
-        // How high up the side this is. The height of its foot is that of the floor along a square of it, because beside stairs
-        // the light would jump at every step.
-        highp float foot = 0.0, count = 0.001;
-        for ( int i = -2; i <= 2; i++ ) {
-          highp vec2 beside = (10.0 * reliefSides.y * float(i) * vec2(-seen.into.y, seen.into.x)) - seen.into;
-          highp float there = above(place + ((1.0 + lean) * (cells * beside)), lean).x;
-          if ( there > 0.5 * (met.x + before.x) ) continue; // That is no floor, but more of the wall.
-          foot += there;
-          count += 1.0;
-        }
-        foot = (count > 0.5) ? foot / count : before.x;
-        highp float facing = dot(seen.into, vec2(0.7071)), up = clamp(-foot / max(0.00001, met.x - foot), 0.0, 1.0);
-        seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
+      highp float foot = 0.0, count = 0.001;
+      for ( int i = -2; i <= 2; i++ ) {
+        highp vec2 beside = (10.0 * reliefSides.y * float(i) * vec2(-seen.into.y, seen.into.x)) - seen.into;
+        highp float there = above(place + ((1.0 + lean) * (cells * beside)), lean).x;
+        if ( there > 0.5 * (met.x + before.x) ) continue; // That is no floor, but more of the wall.
+        foot += there;
+        count += 1.0;
       }
+      foot = (count > 0.5) ? foot / count : before.x;
+      highp float facing = dot(seen.into, vec2(0.7071)), up = clamp(-foot / max(0.00001, met.x - foot), 0.0, 1.0);
+      seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
     }
     return seen;
   }
