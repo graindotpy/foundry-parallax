@@ -91,6 +91,14 @@ test("on a scene with levels, only tiles on the floor of the map's own level fol
   }
 });
 
+test("a level without a bottom, or without any height, has its floor where Foundry puts things on it, and nothing there is overhead", () => {
+  for ( const [bottom, top, floor, ceiling] of [[-Infinity, 0, 0, 20], [null, -10, -10, 10], [null, 30, 0, 30], [null, null, 0, 20], [5, 5, 5, 25]] ) {
+    const scene = withLevels({ bottom, top }), at = elevation => ({ ...scene.tiles[1], elevation });
+    assert.equal(heightAboveFloor(at(floor), scene), 0, `the floor from ${bottom} to ${top}`);
+    assert.deepEqual([floor, ceiling - 1, ceiling].map(elevation => liesOnFloor(at(elevation), scene)), [true, true, false], `on the floor from ${bottom} to ${top}`);
+  }
+});
+
 test("areas and tiles are added, and the same plan again changes nothing", () => {
   const plan = { areas: [pit], tiles: [{ tile: "chains.webp", shape: "level", height: 30 }] };
   const scene = makeScene();

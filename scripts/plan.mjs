@@ -204,9 +204,9 @@ export const mapPicture = scene => (mapLevel(scene) ?? scene).background?.src ??
 function elevations(scene) {
   const above = scene.grid.distance * 4, level = mapLevel(scene);
   if ( !level ) return { floor: 0, ceiling: scene.foregroundElevation || above };
-  const { bottom, top } = level.elevation;
-  const floor = isNumber(bottom) ? bottom : isNumber(top) ? Math.min(top, 0) : 0; // Both can be endless.
-  return { floor, ceiling: isNumber(top) ? top : floor + above };
+  const { bottom, top } = level.elevation; // Both can be endless. Without a bottom, this is where Foundry puts new things.
+  const floor = isNumber(bottom) ? bottom : isNumber(top) ? Math.min(top, 0) : 0;
+  return { floor, ceiling: isNumber(top) && (top > floor) ? top : floor + above };
 }
 
 /** How high a tile is above the floor of the map. */
