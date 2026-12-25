@@ -2,7 +2,7 @@
  * A view for checking a map's heights against its picture: everything is drawn flat, and each raised or lowered area
  * and each standing tile gets an outline with its name and height.
  */
-import { labelSpot } from "./heights.mjs";
+import { areaLabels } from "./heights.mjs";
 import { MOD, fileName, liesOnFloor, readTile, tileBox } from "./plan.mjs";
 import { sceneSettings, setFlat } from "./pieces.mjs";
 import { cornersOf } from "./view.mjs";
@@ -32,13 +32,11 @@ export function drawLabels() {
   const { sceneX, sceneY, size } = canvas.dimensions;
   const { areas, origin, backdrop } = sceneSettings();
   const inScene = ([x, y]) => new PIXI.Point(sceneX + ((x + origin[0]) * size), sceneY + ((y + origin[1]) * size));
-  for ( const [i, { name, height, parts }] of areas.entries() ) {
-    const above = areas.slice(i + 1).flatMap(area => area.parts);
-    for ( const part of parts ) {
-      outline(part.map(ring => ring.map(inScene)), height, 0.2);
-      text(name, height, inScene(labelSpot(part, above)));
-    }
+  for ( const { shape, height, parts } of areas ) {
+    // Steps can go on under each other, and their colours would add up until they hide the picture.
+    for ( const part of parts ) outline(part.map(ring => ring.map(inScene)), height, (shape === "stairs") ? 0 : 0.2);
   }
+  for ( const { name, height, spot } of areaLabels(areas) ) text(name, height, inScene(spot));
   for ( const { document: tile } of canvas.tiles.placeables ) {
     const settings = readTile(tile.flags[MOD], !liesOnFloor(tile, canvas.scene));
     if ( !settings || (settings.shape === "auto") ) continue;

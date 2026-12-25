@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
+  areaLabels, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
   rootedRise, splitParts, tileRise, toHalfFloats, wallsBeside
 } from "../scripts/heights.mjs";
 
@@ -106,6 +106,20 @@ test("a label keeps clear of what lies on top of its part, if there is room", ()
   assert.ok((Math.min(x, y) >= 3) && (Math.min(x, y) <= 3.25), `in the part that shows: ${x}, ${y}`);
   assert.deepEqual(labelSpot([square], [[box(1, 1, 9, 9)]]), [5, 5], "covered whole");
   assert.deepEqual(labelSpot([square], [[box(1, 1, 9, 9), box(4, 4, 2, 2)]]), [5, 5], "seen through a hole");
+});
+
+test("each pillar gets a label, and a flight of stairs one, about halfway up", () => {
+  const flight = { name: "Stairs", shape: "stairs", height: 5, direction: 90 };
+  const areas = [
+    { name: "Pillars", height: 20, circle: [[2, 2, 0.5], [8, 2, 0.5]] }, { ...flight, steps: 7, box: [2, 10, 7, 4] },
+    { ...flight, box: Array.from({ length: 7 }, (_, i) => [12 + i, 10, 1, 4]) }
+  ].map(readArea);
+  const labels = areaLabels(areas);
+  assert.deepEqual(labels.map(({ name, height }) => [name, height]), [["Pillars", 20], ["Pillars", 20], ["Stairs", 5], ["Stairs", 5]]);
+  for ( const [i, middle] of [[0, [2, 2]], [1, [8, 2]], [2, [5.5, 12]], [3, [15.5, 12]]] ) {
+    const [x, y] = labels[i].spot;
+    assert.ok(Math.hypot(x - middle[0], y - middle[1]) < 0.3, `${labels[i].name}: ${x}, ${y}`);
+  }
 });
 
 test("a level area is all at one height with sheer sides, and has holes", () => {

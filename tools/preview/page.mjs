@@ -2,7 +2,7 @@
  * The script of the preview page. tools/preview.mjs puts it in the page along with the module's own scripts, the plan
  * and the pictures.
  */
-import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
+import { areaLabels, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
 import { LEAN, cornersOf, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
@@ -200,7 +200,7 @@ function drawLabels() {
   if ( every < 1 ) lines(every);
   pen.stroke();
 
-  const outline = (name, height, rings, spot, fill) => {
+  const outline = (height, rings, fill) => {
     pen.beginPath();
     for ( const ring of rings ) { line(...ring); pen.closePath(); }
     pen.strokeStyle = (height < 0) ? "#3aa0ff" : "#ff9d2e";
@@ -208,20 +208,19 @@ function drawLabels() {
     pen.lineWidth = Math.max(2, square / 24);
     pen.fill("evenodd");
     pen.stroke();
-    words.push([`${name}, ${height} ${plan.units}`, onScreen(...spot)]);
   };
+  const label = (name, height, x, y) => words.push([`${name}, ${height} ${plan.units}`, onScreen(x, y)]);
   const [ox, oy] = settings.origin;
-  for ( const [i, { name, height, parts }] of settings.areas.entries() ) {
-    const above = settings.areas.slice(i + 1).flatMap(area => area.parts);
-    for ( const part of parts ) {
-      const rings = part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), [x, y] = labelSpot(part, above);
-      outline(name, height, rings, [x + ox, y + oy], 0.2);
-    }
+  for ( const { shape, height, parts } of settings.areas ) {
+    // Steps can go on under each other, and their colours would add up until they hide the picture.
+    for ( const part of parts ) outline(height, part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), (shape === "stairs") ? 0 : 0.2);
   }
+  for ( const { name, height, spot: [x, y] } of areaLabels(settings.areas) ) label(name, height, x + ox, y + oy);
   for ( const tile of plan.tiles ) {
     const given = readTile(tile, tile.overhead), c = cornersOf(tile.at, tile.rotation);
     if ( !given || (given.shape === "auto") ) continue;
-    outline(tile.picture, given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2], 0);
+    outline(given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], 0);
+    label(tile.picture, given.height, (c[0] + c[2]) / 2, (c[1] + c[3]) / 2);
   }
 
   pen.font = `600 ${size}px system-ui, sans-serif`;

@@ -262,6 +262,23 @@ export function labelSpot(rings, above = []) {
   return spots.filter(({ room }) => room >= enough).reduce((best, spot) => (spot.off < best.off ? spot : best)).at;
 }
 
+/**
+ * The names and heights to write on a map: one for each part of an area, and one for a whole flight of stairs.
+ * @param {ReturnType<import("./plan.mjs").readArea>[]} areas
+ * @returns {{name: string, height: number, spot: [number, number]}[]}
+ */
+export function areaLabels(areas) {
+  const labels = [];
+  for ( const [i, { name, shape, height, parts }] of areas.entries() ) {
+    const above = areas.slice(i + 1).flatMap(area => area.parts), middle = Math.floor(parts.length / 2);
+    for ( const [n, part] of parts.entries() ) {
+      if ( (shape === "stairs") && (n !== middle) ) continue;
+      labels.push({ name, height, spot: labelSpot(part, [...parts.slice(n + 1), ...above]) });
+    }
+  }
+  return labels;
+}
+
 /** How finely to divide a map of this many squares into cells: the number of cells along one side of a square. */
 export function cellsPerSquare(across, down) {
   const most = Math.min(LONGEST / Math.ceil(Math.max(across, down)), Math.sqrt(MOST_CELLS / (across * down)));
