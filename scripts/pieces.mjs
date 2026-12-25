@@ -75,15 +75,12 @@ function mapMesh() {
 /** Give everything on screen the heights in its settings. */
 export function shapeScene() {
   if ( !canvas.ready ) return;
-  makeField();
-  const map = mapMesh();
-  if ( map ) {
-    const { backdrop } = sceneSettings();
-    shape(map, mapPicture(canvas.scene) ? (backdrop ? { shape: "backdrop", height: backdrop } : { shape: "auto" }) : null);
-  }
+  const settings = sceneSettings(), { backdrop, doors } = settings, map = mapMesh();
+  makeField(settings);
+  if ( map ) shape(map, mapPicture(canvas.scene) ? (backdrop ? { shape: "backdrop", height: backdrop } : { shape: "auto" }) : null);
   // These include the copies that are drawn while a tile is dragged or its settings are open.
   for ( const { object: tile } of canvas.primary.tiles.values() ) shapeTile(tile);
-  shapeSight(field, currentView, shapeDoors(), place);
+  shapeSight(field, currentView, shapeDoors(doors), place);
 }
 
 /** Give a tile the heights in its settings. */
@@ -95,14 +92,15 @@ export function shapeTile(tile) {
 /**
  * Give the doors that have a picture a height to go with the walls beside them. Only on the level of the map: the doors of
  * other levels stand on floors without heights.
- * @returns {DoorMesh[]}    Those that are raised
+ * @param {number|null} set    The height that the scene gives to all doors, if it does
+ * @returns {DoorMesh[]}       Those that are raised
  */
-function shapeDoors() {
-  const { doors } = sceneSettings(), level = mapLevel(canvas.scene), raised = [];
+function shapeDoors(set) {
+  const level = mapLevel(canvas.scene), raised = [];
   const onMap = !level || (canvas.level?.id === level.id);
   for ( const wall of canvas.walls.placeables ) {
     if ( !wall.doorMeshes.size ) continue;
-    const heights = onMap ? doorHeights(wall.document, field?.doors[wall.id] ?? { floor: 0, wall: 0 }, doors) : null;
+    const heights = onMap ? doorHeights(wall.document, field?.doors[wall.id] ?? { floor: 0, wall: 0 }, set) : null;
     for ( const mesh of wall.doorMeshes ) {
       shape(mesh, heights && doorShape(mesh, heights));
       const relief = reliefs.get(mesh);
@@ -229,8 +227,7 @@ function onCard(map) {
 }
 
 /** Work out the heights of the map on screen, unless they are the same as before. */
-function makeField() {
-  const settings = sceneSettings();
+function makeField(settings) {
   const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
   const across = sceneWidth / size, down = sceneHeight / size;
   const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));

@@ -11,10 +11,12 @@
  * It runs on Foundry v13 and v14: FK_LIVE_HOME says which of the test homes to use.
  *
  * How far things lean is measured on screenshots: the test pictures have coloured markers, which are looked for on the
- * screen (measure.mjs). If live-test/parallax-art/<map> holds a plan.json and its pictures, that map is tried as well.
+ * screen (measure.mjs). If live-test/parallax-art/<map> holds a plan.json and its pictures, that map is tried as well. With
+ * a scene.json beside them it gets its walls, lights and more tiles too, as makeScene takes them, and its doors are opened.
  *
  * Env: FK_LIVE_HOME, FOUNDRY_USER (default claude2), HEADED=1, KEEP_UP=1 (leave the server running and the scenes there),
- *      SHOTS (screenshot folder, default <FK_LIVE_HOME>/parallax-shots), ART (default <FK_LIVE_HOME>/parallax-art).
+ *      SHOTS (screenshot folder, default <FK_LIVE_HOME>/parallax-shots), ART (default <FK_LIVE_HOME>/parallax-art),
+ *      ONLY (a regular expression for the names of the groups to run, to try those again: "many outlines|the map").
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -224,6 +226,7 @@ try {
 
   /** Do a group of checks. If one breaks, the others still run. */
   const group = async (name, run) => {
+    if ( process.env.ONLY && !new RegExp(process.env.ONLY).test(name) ) return;
     phase = name;
     try { await run(); }
     catch ( e ) { check(`${name}: ran to the end`, false, e.message); await saveShot(`broken - ${name}`).catch(() => {}); }
@@ -293,9 +296,13 @@ try {
     await on.waitForTimeout(500);
   };
   const setStrength = value => page.evaluate(([MOD, value]) => game.settings.set(MOD, "strength", value), [MOD, value]);
-  /** Look through the eyes of the first token on screen. */
-  const see = async () => {
-    await page.evaluate(async () => { canvas.tokens.activate(); canvas.tokens.placeables[0].control(); });
+  /** Look through the eyes of the first token on screen, or of the one that stands closest to this place. */
+  const see = async near => {
+    await page.evaluate(near => {
+      const { sceneX, sceneY, size } = canvas.dimensions, away = ({ center: { x, y } }) => Math.hypot(((x - sceneX) / size) - near[0], ((y - sceneY) / size) - near[1]);
+      canvas.tokens.activate();
+      canvas.tokens.placeables.reduce((best, token) => (near && (away(token) < away(best)) ? token : best)).control();
+    }, near);
     await page.waitForTimeout(1000);
   };
   /** How many filters of the module there are on what is seen now, on what was seen before and on the light. */
@@ -1212,6 +1219,51 @@ try {
     check("and the next scene is left alone", !(await added()).includes("1"), await added());
   });
 
+  /**
+   * Open or close all doors, or the one at this place, and see how smoothly: the longest time that a picture stayed on screen
+   * on their way, in milliseconds, and how many there were each second.
+   */
+  const timeDoors = (ds, at) => page.evaluate(async ([ds, at]) => {
+    const { CanvasAnimation } = foundry.canvas.animation, { sceneX, sceneY, size } = canvas.dimensions;
+    const isThere = ({ document: { c } }) => !at || (Math.hypot(((((c[0] + c[2]) / 2) - sceneX) / size) - at[0], ((((c[1] + c[3]) / 2) - sceneY) / size) - at[1]) < 0.1);
+    const doors = canvas.walls.placeables.filter(wall => wall.doorMeshes.size && isThere(wall));
+    const moving = () => doors.some(door => [...door.doorMeshes].some(mesh => CanvasAnimation.getAnimation(mesh.animationId)));
+    await gspxTest.frames();
+    await canvas.scene.updateEmbeddedDocuments("Wall", doors.map(({ id }) => ({ _id: id, ds })));
+    const start = performance.now();
+    let last = start, frames = 0, longest = 0;
+    while ( moving() && (last - start < 20000) ) {
+      await gspxTest.frames(1);
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      frames++;
+    }
+    return { longest: Math.round(longest), fps: Math.round((frames * 1000) / (last - start)) };
+  }, [ds, at]);
+  const smooth = times => times.every(({ longest, fps }) => (longest < 150) && (fps >= 50));
+  const inWords = times => times.map(({ longest, fps }) => `${longest} ms at most, ${fps} frames a second`).join("; ");
+
+  await group("doors on a map with many outlines", async () => {
+    // About as many as the most detailed of the Icecrown maps has. Working out the heights again when a door opened took so long that it stood still.
+    const stones = Array.from({ length: 400 }, (_, i) => Array.from({ length: 20 }, (_, k) => [0, 1]
+      .map(axis => [0.5 + (0.4 * (i % 48)), 12 + (0.3 * Math.floor(i / 48))][axis] + (0.12 * [Math.cos, Math.sin][axis]((k * Math.PI) / 10)))));
+    await show(await makeScene("Many outlines", PICTURES.gates, {
+      walls: GATES, plan: { areas: [{ name: "Wall", height: 30, box: POSTS }, { name: "Stones", height: 2, outline: stones }] }
+    }));
+    await look(WHOLE, { save: "11 many outlines" });
+    const times = [await timeDoors(1), await timeDoors(0)];
+    check("opening and closing doors doesn't hold up the screen", smooth(times), inWords(times));
+    const longest = await page.evaluate(async () => {
+      const { sceneX, sceneY, size } = canvas.dimensions;
+      await canvas.scene.createEmbeddedDocuments("Wall", [{ c: [sceneX + (9 * size), sceneY + (8 * size), sceneX + (11 * size), sceneY + (8 * size)] }]);
+      let last = performance.now(), longest = 0;
+      for ( const start = last; last - start < 700; ) { await gspxTest.frames(1); const now = performance.now(); longest = Math.max(longest, now - last); last = now; }
+      return Math.round(longest);
+    });
+    check("nor does a new wall", longest < 150, `${longest} ms at most`);
+  });
+
   for ( const folder of existsSync(ART) ? readdirSync(ART) : [] ) {
     const planFile = join(ART, folder, "plan.json");
     if ( !existsSync(planFile) ) continue;
@@ -1220,10 +1272,22 @@ try {
       mkdirSync(join(DATA, folder), { recursive: true });
       for ( const file of readdirSync(join(ART, folder)).filter(f => /\.(webp|png|jpg|webm)$/i.test(f)) ) copyFileSync(join(ART, folder, file), join(DATA, folder, file));
       const src = file => `${FILES}/${folder}/${file}`;
+      const sceneFile = join(ART, folder, "scene.json"), own = existsSync(sceneFile) ? JSON.parse(readFileSync(sceneFile, "utf8")) : {};
+      const { walls = [], lights = [], tiles = [], scene = {} } = own;
+      // The middle of each door, and a spot in front of it.
+      const doors = walls.filter(({ animation }) => animation).map(({ c: [x1, y1, x2, y2] }) => {
+        const middle = [(x1 + x2) / 2, (y1 + y2) / 2], off = 1.5 / Math.hypot(x2 - x1, y2 - y1);
+        return { middle, front: [middle[0] + (off * (y1 - y2)), middle[1] + (off * (x2 - x1))] };
+      });
       const width = await page.evaluate(async src => (await foundry.canvas.loadTexture(src)).width, src(plan.map)), size = Math.round(width / across);
       const id = await makeScene(folder, src(plan.map), {
-        scene: { width: across * size, height: down * size, grid: { size, alpha: 0.2 } }, plan,
-        tiles: (plan.tiles ?? []).map(t => ({ src: src(t.picture ?? t.tile), at: t.at, elevation: t.elevation ?? (t.overhead ? 20 : 0), rotation: t.rotation ?? 0 }))
+        scene: { width: across * size, height: down * size, grid: { size, alpha: 0.2 }, ...scene }, plan, lights,
+        walls: walls.map(({ animation, ...wall }) => ({ ...wall, ...(animation ? { animation: { ...animation, texture: src(animation.texture) } } : {}) })),
+        tokens: doors.map(({ front: [x, y] }) => ({ name: "GSPX Seer", at: [Math.floor(x), Math.floor(y)], src: PICTURES.token, sight: { enabled: true, range: 0 } })),
+        tiles: [
+          ...(plan.tiles ?? []).map(t => ({ src: src(t.picture ?? t.tile), at: t.at, elevation: t.elevation ?? (t.overhead ? 20 : 0), rotation: t.rotation ?? 0 })),
+          ...tiles.map(tile => ({ ...tile, src: src(tile.src) }))
+        ]
       });
       await show(id);
       await page.waitForTimeout(1500);
@@ -1239,6 +1303,16 @@ try {
       await page.waitForTimeout(700);
       const words = ({ flat, leaning, fps }) => `${flat} ms a frame flat, ${leaning} ms with parallax, ${fps} frames a second`;
       check(`${folder}: moves smoothly`, (small.fps >= 50) && (large.fps >= 50), `1600 x 1000: ${words(small)}; 2560 x 1440: ${words(large)}`);
+      for ( const who of doors.length ? ["the Gamemaster", "a token"] : [] ) {
+        const times = [];
+        for ( const { middle, front } of doors ) {
+          if ( who === "a token" ) await see(front);
+          await look([...middle, 22], { save: `8 ${folder}, door at ${middle.map(Math.round).join(", ")} for ${who}` });
+          times.push(await timeDoors(1, middle), await timeDoors(0, middle));
+        }
+        check(`${folder}: its doors open and close smoothly for ${who}`, smooth(times), inWords(times));
+      }
+      await page.evaluate(() => canvas.tokens.releaseAll());
       await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(), MOD);
       await look([across / 2, down / 2, 1.1 * Math.max(across, down * 1.6)], { save: `8 ${folder}, heights` });
       await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
@@ -1246,9 +1320,7 @@ try {
   }
 
   phase = "going back and forth";
-  await show(areas);
-  await show(tiles);
-  await show(areas);
+  if ( !process.env.ONLY ) for ( const scene of [areas, tiles, areas] ) await show(scene);
   const unexpected = errors.filter(e => !e.includes("no setting called heigth")); // Foundry writes that refusal to the console too.
   check("no page errors", unexpected.length === 0, unexpected.join("\n"));
 
