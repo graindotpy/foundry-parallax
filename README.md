@@ -264,8 +264,9 @@ outer one of its two outlines.
   one. So `scripts/sight.mjs` draws a guide the size of the screen, which says for each pixel with a raised wall on it
   where that bit of wall is on the ground, and which of the scene's walls runs along it. Filters on the vision mask, the
   explored fog and the light then look at the floor right beside that wall: at three spots on either side of it, and past
-  both ends of a thick wall or a pillar. All pixels across a wall look at the same spots, so what is seen of its top ends
-  straight across it.
+  both ends of a thick wall. All pixels across a wall look at the same spots, so what is seen of its top ends straight
+  across it. A pillar of at most two squares across is one thing, whichever walls run up to it, through it or around it: it
+  goes by the floor on all sides of it.
   - A top is seen when one of the spots is. It is lit like the brighter side, and where both sides are about as bright, it
     goes over from one into the other. Light only counts where it can be seen, so that a lamp next door doesn't show.
   - Where walls meet, their tops lie on each other. Each goes on to the far side of the others, and the one that shows the

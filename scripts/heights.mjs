@@ -428,6 +428,9 @@ const THIN = 0.5 * WALL_REACH;
 /** How close to such a wall a raised part has to come to belong to it. */
 const TOUCHES = 0.1;
 
+/** A raised part is a pillar and not a bit of wall if its middle is this deep inside it, for its length. For a square on its tip that is 0.35. */
+const STOUT = 0.28;
+
 /** A raised part goes on past the middle between two walls by more than this, in squares, if both of them are its sides. */
 const TWO_SIDES = 0.07;
 
@@ -518,11 +521,14 @@ function cutWalls(walls) {
   });
 
   const ends = pieces.flatMap(({ line: [x1, y1, x2, y2] }) => [[x1, y1, x2 - x1, y2 - y1], [x2, y2, x1 - x2, y1 - y2]]);
+  const apart = (n, k) => Math.hypot(ends[n][0] - ends[k][0], ends[n][1] - ends[k][1]);
   for ( const [n, list] of closeTo(ends.map(([x, y]) => [x, y, x, y])).entries() ) {
     const [x, y, dx, dy] = ends[n], { corners, others } = pieces[n >> 1], second = n % 2;
     for ( const k of list ) {
       const next = ends[k];
       if ( (k >> 1 === n >> 1) || (Math.abs(next[0] - x) > 2 * MEETS) || (Math.abs(next[1] - y) > 2 * MEETS) ) continue;
+      // Both ends of a very short piece can be that close to this one, or to the end of the other. Only the nearer of them meets it.
+      if ( Math.min(apart(n ^ 1, k), apart(n, k ^ 1)) < apart(n, k) ) continue;
       const angle = Math.atan2((next[2] * dy) - (next[3] * dx), (next[2] * dx) + (next[3] * dy)), wide = Math.abs(angle);
       if ( wide < 0.1 ) continue; // They lie on each other.
       others[second].push({ piece: k >> 1, angle: wide });
@@ -535,9 +541,12 @@ function cutWalls(walls) {
 }
 
 /**
- * Which cells of a raised part are a wall, or a pillar with walls around it, and to which of the walls that block sight does
- * each belong? What goes further than WALL_REACH from those is not a wall, and neither is what lies around that: the rim and
- * the corners of a platform are floor like the rest of it. But a thin wall that starts at a platform is whole up to there.
+ * Which cells of a raised part are a wall, and to which of the walls that block sight does each belong? What goes further than
+ * WALL_REACH from those is not a wall, and neither is what lies around that: the rim and the corners of a platform are floor
+ * like the rest of it. But a thin wall that starts at a platform is whole up to there.
+ *
+ * A pillar is seen and lit as a whole, however many walls end at it, run through it or go around it. So it counts as a thick
+ * wall of its own, along its middle.
  * @param {{depth: Float32Array, left: number, top: number, w: number, h: number}} part    Its cells, with their depthInside
  * @param {object} map
  * @param {Float32Array} map.away             From nearestLines
@@ -548,8 +557,8 @@ function cutWalls(walls) {
  * @param {object[]} table                    The pieces found so far, to which this adds. Each has these, of four values each.
  *   Ends: across and down of both ends of the whole wall. Thick: half of how far that is from the walls on the other side of the
  *   raised part, or 0 if there are none; how far to the left that is; and from where to where along the wall this piece goes.
- *   Corners: from cutWalls. The rest is from joinTops, for which it also notes its number in walls, and how far the raised part
- *   goes to the left and to the right of it
+ *   Corners: from cutWalls. The rest is from joinTops, for which it also notes its number in walls (-1 for a pillar), and how
+ *   far the raised part goes to the left and to the right of it
  * @returns {Uint16Array|null}    For each cell the number of its piece in the table, from 1 on, or 0. Null if the part doesn't touch any.
  */
 function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cells }, table) {
@@ -572,6 +581,18 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
   if ( least > TOUCHES ) return null;
   const size = { cellWidth: 1 / cells, cellHeight: 1 / cells, open: { left: true, top: true, right: true, bottom: true } };
   const inside = edgeDistance(own, w, h, size);
+  // The cells right around it too, because a sheer side is read from both sides of its outline.
+  const next = k => (depth[k] < 0) && (depth[k] > -BESIDE) && [-w - 1, -w, 1 - w, -1, 1, w - 1, w, w + 1].some(step => own[k + step]);
+  const numbered = numberOf => Uint16Array.from(own, (is, k) => (is || next(k)) ? numberOf(k) : 0);
+  const pillar = !floor && (table.length < MOST_WALLS) && pillarIn(own, inside, w, h, cells);
+  if ( pillar ) {
+    const [x, y, wide, tall] = pillar, half = Math.min(wide, tall) / 2, [dx, dy] = (wide > tall) ? [wide / 2, 0] : [0, tall / 2], length = Math.max(wide, tall);
+    const middle = [(left / cells) + x, (top / cells) + y];
+    table.push({
+      ends: [middle[0] - dx, middle[1] - dy, middle[0] + dx, middle[1] + dy], thick: [half, 0, 0, length], corners: [0, 0, 0, 0], n: -1, wide: [half, half]
+    });
+    return numbered(() => table.length);
+  }
   if ( floor ) {
     const toFloor = edgeDistance(near, w, h, size), toThick = edgeDistance(Uint8Array.from(inside, far => (far < THIN) ? 1 : 0), w, h, size);
     const place = k => { const { n, along } = beside(k); return (n * 1e5) + Math.round(along * cells); }, thick = new Set();
@@ -604,9 +625,32 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
     const [one, other] = far.map(([middle, edge]) => (edge - middle > TWO_SIDES) ? Math.min(2 * WALL_REACH, edge) : 0);
     table.push({ ends: wall, thick: [(one + other) / 2, (one - other) / 2, from, to], corners, n, wide: far.map(([, edge, any]) => edge || any) });
   }
-  // The cells right around it too, because a sheer side is read from both sides of its outline.
-  const next = k => (depth[k] < 0) && (depth[k] > -BESIDE) && [-w - 1, -w, 1 - w, -1, 1, w - 1, w, w + 1].some(step => own[k + step]);
-  return Uint16Array.from(own, (is, k) => (is || next(k)) ? numbers.get(nearest[on(k)]) ?? 0 : 0);
+  return numbered(k => numbers.get(nearest[on(k)]) ?? 0);
+}
+
+/**
+ * Is this raised part a pillar? Then where is its middle, and how wide and tall is it, in squares?
+ * @param {Uint8Array} own         1 for each of its cells
+ * @param {Float32Array} inside    From edgeDistance
+ * @param {number} w
+ * @param {number} h
+ * @param {number} cells
+ * @returns {[number, number, number, number]|null}
+ */
+function pillarIn(own, inside, w, h, cells) {
+  let left = w, right = -1, top = h, bottom = -1, deepest = 0;
+  for ( let k = 0; k < own.length; k++ ) {
+    if ( !own[k] ) continue;
+    const x = k % w, y = Math.floor(k / w);
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = y;
+    deepest = Math.max(deepest, inside[k]);
+  }
+  const wide = (right + 1 - left) / cells, tall = (bottom + 1 - top) / cells, longest = Math.max(wide, tall);
+  if ( (longest > 2 * WALL_REACH) || (deepest < STOUT * longest) ) return null;
+  return [(left / cells) + (wide / 2), (top / cells) + (tall / 2), wide, tall];
 }
 
 /**
@@ -625,7 +669,7 @@ function joinTops(walls, table) {
   }
   for ( const piece of table ) {
     // Those that go straight on come last: they don't lie on this one. A very short one can meet it with both of its ends.
-    const met = walls[piece.n].others.map(list => list.filter(other => numbers.has(other.piece)).sort((a, b) => a.angle - b.angle)
+    const met = (walls[piece.n]?.others ?? [[], []]).map(list => list.filter(other => numbers.has(other.piece)).sort((a, b) => a.angle - b.angle)
       .filter((other, i, all) => all.findIndex(({ piece }) => piece === other.piece) === i)), own = Math.max(...piece.wide);
     // Up to the far side of the other wall, or the tip of the corner.
     const past = met.map(list => Math.max(0, ...list.filter(({ angle }) => angle <= GOES_ON).map(other => {
