@@ -16,19 +16,19 @@ const DARKEST = Object.freeze({ ascend: 2 / 15, descend: 0.4 });
 const PAST_DOOR = 0.2;
 
 /**
- * From where to where a door stands when it is closed.
+ * From where to where a door stands. Without raised walls beside it that is no height at all, and it lies on the floor.
  * @param {WallDocument} document
  * @param {{floor: number, wall: number}} beside    From besideDoor in heights.mjs
  * @param {number|null} set                         The height that the scene gives to all doors, if it does
- * @returns {{foot: number, top: number}|null}      Null when it stays flat
+ * @returns {{foot: number, top: number, shut: number}|null}    With its top while it is shut. Null when Foundry can draw it.
  */
 export function doorHeights({ door }, { floor, wall }, set) {
   if ( set === 0 ) return null;
-  // A secret door is as high as the walls whatever is set, because a gap in them would give it away.
+  const byWalls = wall ? floor + (SHARE * (wall - floor)) : floor;
+  // Until it opens, a secret door is as high as the walls whatever is set: a gap in them would give it away.
   const secret = door === CONST.WALL_DOOR_TYPES.SECRET;
-  const byWalls = wall && (floor + ((secret ? 1 : SHARE) * (wall - floor)));
-  const top = secret ? byWalls : (set ?? byWalls);
-  return (top > 0) ? { foot: floor, top: Math.max(floor, top) } : null;
+  const top = secret ? byWalls : Math.max(floor, set ?? byWalls);
+  return (floor || top) ? { foot: floor, top, shut: (secret && wall) || top } : null;
 }
 
 /** How far a door that goes up or down is on its way, from 0 (closed) to 1 (open). */
@@ -41,14 +41,15 @@ function howFar({ _animatedPosition: now, _closedPosition: closed }, darkest) {
 /**
  * How a door stands right now: closed, open or on its way. One that swings or slides only changes its place.
  * @param {DoorMesh} mesh
- * @param {{foot: number, top: number}} heights    From doorHeights
- * @returns {{shape: string, height: number, base: number}}    Settings for shape() in pieces.mjs, as those of a tile
+ * @param {{foot: number, top: number, shut: number}} heights    From doorHeights
+ * @returns {{shape: string, height: number, base: number}}      Settings for shape() in pieces.mjs, as those of a tile
  */
-export function doorShape(mesh, { foot, top }) {
-  const { type } = mesh.object.document.animation;
-  const way = (type in DARKEST) ? howFar(mesh, DARKEST[type]) * (top - foot) : 0;
-  let [base, height] = [foot, top];
-  // Down it lies in the floor. Up it hangs right above the doorway, and no higher than the walls.
+export function doorShape(mesh, { foot, top, shut }) {
+  const { _animatedPosition: now, _closedPosition: closed } = mesh, { type } = mesh.object.document.animation;
+  const far = (type in DARKEST) ? howFar(mesh, DARKEST[type]) : 0, way = far * (top - foot);
+  const isShut = !far && ["x", "y", "rotation"].every(key => now[key] === closed[key]);
+  let [base, height] = [foot, isShut ? shut : top];
+  // Down it lies in the floor. Up it hangs right above the doorway: one that goes by the walls then ends at their height.
   if ( type === "descend" ) height -= way;
   else if ( type === "ascend" ) { base += way; height += way * ((1 / SHARE) - 1); }
   return { shape: "level", height }; // MERGE: { shape: "block", height, base } once there is such a shape.

@@ -23,7 +23,7 @@ const MOST_CELLS = 512;
  * @property {boolean} cutOff                 Is it cut off at the edge of the map?
  * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
  * @property {() => void} onDestroyed         Clears up when Foundry removes the picture
- * @property {{foot: number, top: number}} [door]    For a door: from where to where it stands when it is closed
+ * @property {{foot: number, top: number, shut: number}} [door]    For a door: where it stands, from doorHeights
  */
 
 /** @type {Map<PrimarySpriteMesh, Relief>} */

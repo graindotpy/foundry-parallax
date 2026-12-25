@@ -124,7 +124,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `tiles` | How tiles stand up. |
 | `origin` | Where the areas' positions are measured from, if not the scene's corner. For a map that is a tile: the tile's corner, such as `[4, 2]`. |
 | `backdrop` | The height of the scene's background when the map is a tile over it, such as `-200` for a storm far below. |
-| `doors` | How high the doors stand that have a picture in their wall settings, or `0` to keep them flat. If left out, each goes by the raised walls at both its ends: four fifths of the height of the lower one, all of it for a secret door, and flat if there are none. |
+| `doors` | How high the doors stand that have a picture in their wall settings, or `0` to keep them flat. If left out, each goes by the raised walls at both its ends: four fifths of the height of the lower one, and all of it for a secret door until it opens. Without those it lies on the floor. |
 | `picture`, `white`, `black` | A picture in shades of grey, stretched over the map, that gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
 | `size` | Its size in squares. Not needed to change a scene, but a plan with the wrong size is refused, so it can't end up on the wrong map. |
 | `scene`, `square`, `units`, `map` | The scene's name, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
