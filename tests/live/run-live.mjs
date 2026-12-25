@@ -558,13 +558,20 @@ try {
     check("a plan with a mistake is refused in plain words", /there is no setting called heigth/.test(notice) && ((await saved()) === "Pit -60,Hill 60,Ramp 20,Edge 60"), notice);
     await saveShot("6 scene settings, a mistake in a plan");
     await page.evaluate(() => ui.notifications.clear());
+    await change("Pit", -5); // This isn't saved, so the plan takes its place.
     await paste(JSON.stringify(AREAS));
     check("Paste plan puts the areas back", (await saved()) === "Pit -30,Hill 60,Ramp 20,Edge 60,Slab 30", await saved());
     const listed = await page.$$eval('.scene-config section[data-tab="parallax"] label', labels => labels.map(l => l.textContent.split(" ")[0]).join());
     check("and the open window shows them", /Slab/.test(listed), listed);
+    await measure("the pasted plan is what is on the map, with the window still open", WHOLE, AREA_MARKS, { save: "6 after pasting" });
+    await change("Pit", -5);
+    await paste(JSON.stringify(AREAS));
+    await measure("so it is when that plan was in use already", WHOLE, AREA_MARKS);
+    const depth = await page.locator(".scene-config").getByLabel(/^Pit/).inputValue();
+    check("and the window forgets the unsaved change too", depth === "-30", depth);
     await page.evaluate(() => canvas.scene.sheet.close());
     await page.waitForTimeout(300);
-    await measure("the pasted plan is what is on the map", WHOLE, AREA_MARKS, { save: "6 after pasting" });
+    await measure("closing the window keeps the pasted plan", WHOLE, AREA_MARKS);
   });
 
   await group("heights view", async () => {

@@ -115,6 +115,7 @@ function makeSceneFields() {
 /** Add the tab to a scene's settings. */
 export function onRenderSceneConfig(app, root) {
   const scene = app.document;
+  if ( scene.isView ) tryScene(null); // The fields go back to what is saved, so the map has to as well.
   const saved = scene.flags[MOD] ?? {};
   const { units } = scene.grid;
   const areas = foundry.utils.deepClone(saved.areas ?? []);
@@ -145,7 +146,7 @@ export function onRenderSceneConfig(app, root) {
     return made;
   };
   const planButtons = make("div", { className: "form-group" }, make("div", { className: "form-fields" },
-    button("Areas.Copy", "fa-solid fa-copy", () => copyPlan(scene)), button("Areas.Paste", "fa-solid fa-paste", () => pastePlan(scene))));
+    button("Areas.Copy", "fa-solid fa-copy", () => copyPlan(scene)), button("Areas.Paste", "fa-solid fa-paste", () => pastePlan(app))));
   const areaSet = make("fieldset", {}, make("legend", { textContent: say("Areas.Title") }),
     make("p", { className: "hint", textContent: say("Areas.Hint") }), rows, list, planButtons);
 
@@ -176,9 +177,9 @@ async function copyPlan(scene) {
   ui.notifications.info(say("Areas.Copied", { scene: scene.name }));
 }
 
-/** Ask for a plan as text and use it. */
-async function pastePlan(scene) {
-  const { api } = game.modules.get(MOD);
+/** Ask for a plan as text and use it on the scene of these settings. */
+async function pastePlan(app) {
+  const { api } = game.modules.get(MOD), scene = app.document;
   const area = make("textarea", { name: "plan", rows: 12, placeholder: '{ "areas": [ … ], "tiles": [ … ] }', autofocus: true });
   const text = await foundry.applications.api.DialogV2.prompt({
     window: { title: say("Areas.PasteTitle", { scene: scene.name }), icon: "fa-solid fa-paste" },
@@ -189,6 +190,7 @@ async function pastePlan(scene) {
   if ( !text?.trim() ) return;
   try {
     const { warnings } = await api.apply(scene, JSON.parse(text));
+    if ( app.rendered ) onRenderSceneConfig(app, app.element); // Foundry doesn't when the plan was in use already.
     ui.notifications.info(say("Areas.Used", { scene: scene.name }));
     for ( const warning of warnings ) ui.notifications.warn(warning);
   }
