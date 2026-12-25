@@ -555,7 +555,8 @@ try {
     const reshaped = [await reshapedBy([18, 6, 18, 9], { levels: [upstairs] }), await reshapedBy([18, 6, 18, 9])];
     check("a wall along a raised part only counts on the map's own level", reshaped.join() === "false,true", reshaped.join());
     const plan = await page.evaluate(([MOD, id]) => game.modules.get(MOD).api.read(id), [MOD, id]);
-    check("its plan names the picture of the map", (plan.map === "areas.png") && (plan.tiles.map(t => t.overhead).join() === "false,true"), JSON.stringify([plan.map, plan.tiles]));
+    const overhead = picture => plan.tiles.find(tile => tile.picture === picture)?.overhead; // Foundry lists new tiles in any order.
+    check("its plan names the picture of the map", (plan.map === "areas.png") && (overhead("chain.png") === false) && (overhead("rug.png") === true), JSON.stringify([plan.map, plan.tiles]));
   });
 
   await group("a height picture", async () => {
