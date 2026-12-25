@@ -33,37 +33,38 @@ const GUIDE_FRAGMENT = `#version 300 es
   precision highp float;
   ${LOOK}
   uniform vec4 guideMap;
-  out vec4 guide;                      // where the spot is on the ground, from this pixel; what it goes by; and how much of the pixel it is
+  // Where the spot is on the ground, from this pixel; what it goes by; and how much of the pixel it is. For the side of a wall
+  // nine tenths of that, and on top of it 2 and the way that the side faces, in tenths of a radian.
+  out vec4 guide;
 
-  /** The spot of the map that is seen at this place, and what the sheet says about how to see and light it (0: as it is). */
-  vec3 spotSeen(highp vec2 place, out bool edge) {
+  /** The spot of the map that is seen at this place, what the sheet says about how to see and light it (0: as it is), and which way it faces (0: up). */
+  vec4 spotSeen(highp vec2 place, out bool edge) {
     Seen seen = look(place, edge);
     bool side = seen.side > 0.0;
     // A side is right at its outline, so go a little way in to be sure to be on the wall.
-    highp vec2 deeper = inPicture() * seen.into, at = side ? seen.outline + deeper : seen.at;
-    highp float what = sightAt(at);
-    // The side of a wall is lit from where it faces: put it further out that way than anything on the top.
-    if ( side && (what >= 1.0) ) at -= 12.0 * deeper;
-    return vec3(at, what);
+    highp vec2 at = side ? seen.outline + (inPicture() * seen.into) : seen.at;
+    float what = sightAt(at);
+    return vec4(at, what, (side && (what >= 1.0)) ? 2.0 + floor(10.0 * (atan(-seen.into.y, -seen.into.x) + 3.1416)) : 0.0);
   }
 
   void main() {
     guide = vec4(0.0);
     if ( any(lessThan(vPixel, reliefClip.xy)) || any(greaterThan(vPixel, reliefClip.zw)) ) return;
     bool edge;
-    vec3 spot = spotSeen(vPicture, edge);
+    vec4 spot = spotSeen(vPicture, edge);
     float share = min(spot.z, 1.0);
     if ( edge ) {
       // Look at the four places that the edge is smoothed with in the picture.
       share = 0.0;
       highp vec2 off = vec2(0.125, 0.375);
       for ( int i = 0; i < 4; i++ ) {
-        vec3 there = spotSeen(vPicture + (off / guideMap.zw), edge);
+        vec4 there = spotSeen(vPicture + (off / guideMap.zw), edge);
         if ( there.z > 0.0 ) { spot = there; share += 0.25 * min(there.z, 1.0); }
         off = vec2(-off.y, off.x);
       }
     }
-    if ( share > 0.0 ) guide = vec4((spot.xy - vPicture) * guideMap.zw, (spot.z < 1.0) ? 0.0 : -spot.z, share);
+    if ( share == 0.0 ) return;
+    guide = vec4((spot.xy - vPicture) * guideMap.zw, (spot.z < 1.0) ? 0.0 : -spot.z, (spot.w > 0.0) ? spot.w + (0.9 * share) : share);
   }`;
 
 const FILTER_VERTEX = `#version 300 es
@@ -88,15 +89,21 @@ const FILTER_VERTEX = `#version 300 es
  */
 const BESIDE = "0.09", PIXELS = "2.5";
 
+/** How far in front of the side of a wall to look at the floor: a cell more, because the spot on the guide is that far in. */
+const AHEAD = "0.13";
+
+/** Where two walls meet, over how far one goes over into the other, in squares. */
+const MEET = "0.08";
+
 /**
  * Looks at spots around the wall: three on either side of it, and past both ends of a thick one or a pillar too. They go by the
  * line that blocks sight and not by the pixel, so they are the same all across the wall, and what can be seen of its top ends in
- * a straight cut.
+ * a straight cut. Where walls meet, what is around the one goes over into what is around the other.
  *
  * Whether it can be seen goes by the most of them. Light is another matter. It fades where walls meet and may end at a shadow,
  * so the strongest of the spots count. Where it is about as strong all around, the ones on the pixel's own side of the wall
- * count more: the top goes over from the light on one side into that on the other, and a sheer side has the light of the room
- * that it faces.
+ * count more: the top goes over from the light on one side into that on the other. A sheer side is in one room only, so it has
+ * the light of the floor in front of it.
  *
  * The colour of a lamp is different again: Foundry makes it as strong as the picture under it is bright, so what is beside
  * the wall has the brightness of the floor in it. That is taken out again, and the brightness of the wall itself put in. This
@@ -115,13 +122,16 @@ const filterFragment = what => `#version 300 es
   in vec2 vScreenCoord;
   uniform sampler2D uSampler;
   uniform highp sampler2D guideTexture;
-  uniform highp sampler2D wallTexture; // wallTable from mapHeights: both ends of each wall, and its other two values in the next row
+  uniform highp sampler2D wallTexture; // wallTable from mapHeights: a column for each piece of a wall
   uniform vec4 inputSize;
   uniform vec4 inputClamp;
   uniform vec2 screenDimensions;
   uniform vec3 mapPlace;               // the map's top left corner on the screen, and how many pixels a square is
   uniform sampler2D visionTexture;
   uniform bool hasVision;
+  uniform sampler2D darknessLevelTexture; // how dark the scene is, and which light that leaves at night and by day
+  uniform vec3 ambientDarkness;
+  uniform vec3 ambientDaylight;
   uniform sampler2D primaryTexture;
   uniform float saturation;            // for a picture: how it is changed, see sightChanges
   uniform vec3 colorTint;
@@ -144,48 +154,135 @@ const filterFragment = what => `#version 300 es
     return mix(mix(four.x, four.y, part.x), mix(four.z, four.w, part.x), part.y);
   }
 
+  // What the spots that were looked at say, and for all but what is seen, how well the best of them can be seen.
+  vec4 sum;
+  float total, sees;
+
+  void start() { sum = vec4(0.0); total = 1e-30; sees = 0.0; }
+
+  /** Look at one more spot, this far from the pixel. If it can't be seen, leave it out or take it as unlit: a lamp next door never shows. */
+  void lookAt(vec2 off, float weight, bool unlit) {
+    vec4 there = texture(uSampler, clamp(vTextureCoord + (off * inputSize.zw), inputClamp.xy, inputClamp.zw));
+    ${what === "seen" ? "sum = max(sum, there);" : `vec2 at = vScreenCoord + (off / screenDimensions);
+    float seen = hasVision ? texture(visionTexture, at).r : 1.0, below = ${what === "light" ? "1.0" : "under(at)"};
+    if ( unlit ) {
+      there = mix(${what === "light" ? "vec4(mix(ambientDaylight, ambientDarkness, texture(darknessLevelTexture, at).r), 1.0)" : "vec4(0.0)"}, there, seen);
+      seen = 1.0;
+    }
+    there.rgb = ${what === "picture" ? "vec3(brightness(there.rgb))" : "there.rgb"} / max(below, 0.01);
+    // Where the picture is very dark, its light is only a few steps strong, so that counts less.
+    weight *= pow(seen * (highest(there.rgb) + 0.01), 4.0) * clamp(10.0 * below, 0.001, 1.0);
+    sum += weight * there;
+    total += weight;
+    sees = max(sees, seen);`}
+  }
+
+  vec4 found() { return ${what === "seen" ? "sum" : "sum / total"}; }
+
+  /** A piece of one of the walls, in pixels from the map's corner. */
+  struct Wall {
+    vec2 start;
+    vec2 along;                        // the way it goes, 1 long
+    vec2 across;                       // the way to its left
+    float size;
+    vec4 thick;                        // the other two rows of wallTexture: see wallCells
+    vec4 corners;
+  };
+
+  Wall readWall(int wall) {
+    vec4 ends = texelFetch(wallTexture, ivec2(wall, 0), 0) * mapPlace.z;
+    vec2 along = ends.zw - ends.xy;
+    float size = max(length(along), 0.001);
+    along /= size;
+    return Wall(ends.xy, along, vec2(along.y, -along.x), size, texelFetch(wallTexture, ivec2(wall, 1), 0) * mapPlace.z, texelFetch(wallTexture, ivec2(wall, 2), 0));
+  }
+
+  /** How far a spot is from a wall. What lies past its end counts double, so that two walls share a corner evenly. */
+  float farFrom(Wall wall, vec2 spot) {
+    vec2 way = spot - wall.start;
+    float at = dot(way, wall.along), past = at - clamp(at, 0.0, wall.size);
+    return length(vec2(past, dot(way, wall.across))) + abs(past);
+  }
+
+  /** Look around a wall, right beside the place of a spot. */
+  void lookAround(Wall wall, vec2 spot, vec2 pixel) {
+    float reach = wall.thick.x + (${BESIDE} * mapPlace.z) + ${PIXELS}, end = min(wall.thick.x, 0.5 * wall.size);
+    vec2 middle = wall.start + (clamp(dot(spot - wall.start, wall.along), end, wall.size - end) * wall.along) + (wall.thick.y * wall.across);
+    for ( int i = 0; i < 9; i++ ) {
+      // On a thin wall the spots at its ends would be on the line that blocks light.
+      if ( (i == 4) || ((wall.thick.x == 0.0) && (i / 3 == 1)) ) continue;
+      vec2 way = (float(i / 3 - 1) * wall.across) + (float(i % 3 - 1) * wall.along);
+      lookAt(middle + (reach * way) - pixel, exp(1.4 * dot(way, spot - middle) / reach), false);
+    }
+  }
+
   void main() {
     color = texture(uSampler, vTextureCoord);
     vec4 guide = texture(guideTexture, vScreenCoord);
     if ( guide.a == 0.0 ) return;
+    bool side = guide.a > 1.0;
+    float share = side ? min(1.15 * fract(guide.a), 1.0) : guide.a;
+    vec4 all = vec4(0.0);
+    start();
 
-    // The middle of the wall, from this pixel, and how far to look from there: across the wall and along it.
-    vec2 middle = guide.rg, across = vec2(max(guide.b, 0.0), 0.0), along = across.yx;
-    vec2 on = vec2(0.0);               // where on the top this is, seen from that middle: 1 is as far as the spots
-    bool thin = false;
-    if ( guide.b < 0.0 ) {
+    if ( guide.b >= 0.0 ) {
+      for ( int i = 0; i < 9; i++ ) {
+        if ( i != 4 ) lookAt(guide.rg + (guide.b * vec2(float(i / 3 - 1), float(i % 3 - 1))), 1.0, false);
+      }
+      all = found();
+    }
+    else {
+      vec2 pixel = (vScreenCoord * screenDimensions) - mapPlace.xy, spot = pixel + guide.rg;
       int number = int(-guide.b) - 1;
-      vec4 line = texelFetch(wallTexture, ivec2(number, 0), 0) * mapPlace.z;
-      vec2 other = texelFetch(wallTexture, ivec2(number, 1), 0).xy * mapPlace.z, spot = (vScreenCoord * screenDimensions) + guide.rg - mapPlace.xy;
-      along = line.zw - line.xy;
-      float far = max(length(along), 0.001), end = min(other.x, 0.5 * far), reach = other.x + (${BESIDE} * mapPlace.z) + ${PIXELS};
-      along /= far;
-      across = vec2(along.y, -along.x);
-      vec2 at = line.xy + (clamp(dot(spot - line.xy, along), end, far - end) * along) + (other.y * across);
-      on = vec2(dot(spot - at, across), dot(spot - at, along)) / reach;
-      middle += at - spot;
-      across *= reach;
-      along *= reach;
-      thin = other.x == 0.0;
+      Wall wall = readWall(number);
+      ${what === "seen" ? "" : `if ( side ) {
+        // It has the light of the room that it faces, even if there is none: that of the floor in front of it. Close to a
+        // corner that would be past the next wall, so go along this one to where the floor is free.
+        float turn = (0.1 * (floor(guide.a) - 2.0)) + 0.05 - 3.1416, far = (${AHEAD} * mapPlace.z) + ${PIXELS};
+        vec2 way = vec2(cos(turn), sin(turn));
+        for ( int i = -1; i < 2; i++ ) {
+          vec2 at = spot + (far * way) + (float(i) * far * vec2(-way.y, way.x));
+          float along = dot(at - wall.start, wall.along), off = dot(at - wall.start, wall.across), from = -1e6, to = 1e6;
+          vec2 corners = (off > 0.0) ? wall.corners.xy : wall.corners.zw, taken = ((${BESIDE} * mapPlace.z) + ${PIXELS} + (abs(off) * cos(corners))) / max(sin(corners), 0.01);
+          if ( corners.x > 0.0 ) from = wall.thick.z + taken.x;
+          if ( corners.y > 0.0 ) to = wall.thick.w - taken.y;
+          if ( from > to ) from = to = 0.5 * (from + to);
+          lookAt(at + ((clamp(along, from, to) - along) * wall.along) - pixel, 1.0, true);
+        }
+        all = found();
+      }
+      else `}{
+        // Its own wall, and up to two others that it is close to: where walls meet, one goes over into the other.
+        ivec3 walls = ivec3(number, -1, -1);
+        float near = (${MEET} * mapPlace.z) + 1.0;
+        for ( int i = 0; i < 8; i++ ) {
+          float turn = 0.7854 * float(i);
+          int other = int(-texture(guideTexture, vScreenCoord + (near * vec2(cos(turn), sin(turn)) / screenDimensions)).b) - 1;
+          if ( (other < 0) || (other == walls.x) || (other == walls.y) ) continue;
+          if ( walls.y < 0 ) walls.y = other;
+          else { walls.z = other; break; }
+        }
+        vec3 parts = vec3(1e6);
+        for ( int i = 0; i < 3; i++ ) if ( walls[i] >= 0 ) parts[i] = farFrom(readWall(walls[i]), spot);
+        parts = max(1.0 - ((parts - min(parts.x, min(parts.y, parts.z))) / near), 0.0);
+        parts /= parts.x + parts.y + parts.z;
+
+        all = vec4(0.0);
+        float best = 0.0;
+        for ( int i = 0; i < 3; i++ ) {
+          if ( parts[i] <= 0.0 ) continue;
+          start();
+          lookAround(readWall(walls[i]), spot, pixel);
+          ${what === "seen" ? "all += parts[i] * found();" : `all += parts[i] * sees * found();
+          best += parts[i] * sees;`}
+        }
+        ${what === "seen" ? "" : `all /= max(best, 1e-6);
+        sees = best;`}
+      }
     }
 
-    ${what === "seen" ? "vec4 most = vec4(0.0);" : "vec4 lit = vec4(0.0); float seen = 0.0, sum = 1e-20;"}
-    for ( int i = 0; i < 9; i++ ) {
-      if ( (i == 4) || (thin && (i / 3 == 1)) ) continue;
-      vec2 way = vec2(float(i / 3) - 1.0, float(i % 3) - 1.0), off = middle + (way.x * across) + (way.y * along);
-      vec4 there = texture(uSampler, clamp(vTextureCoord + (off * inputSize.zw), inputClamp.xy, inputClamp.zw));
-      ${what === "seen" ? "most = max(most, there);" : `vec2 at = vScreenCoord + (off / screenDimensions);
-      float sees = hasVision ? texture(visionTexture, at).r : 1.0, below = ${what === "light" ? "1.0" : "under(at)"};
-      there.rgb = ${what === "picture" ? "vec3(brightness(there.rgb))" : "there.rgb"} / max(below, 0.01);
-      // Where the picture is very dark, its light is only a few steps strong, so that counts less.
-      float counts = pow(sees * highest(there.rgb), 4.0) * min(10.0 * below, 1.0) * exp(1.4 * dot(way, on));
-      lit += counts * there;
-      sum += counts;
-      seen = max(seen, sees);`}
-    }
-    ${what === "seen" ? "color = max(color, guide.a * most);" : `lit /= sum;
-    lit.rgb *= ground(ivec2(vScreenCoord * vec2(textureSize(primaryTexture, 0))));
-    color = mix(color, min(lit, vec4(1.0)), guide.a * min(1.0, 4.0 * seen));`}
+    ${what === "seen" ? "color = max(color, share * all);" : `all.rgb *= ground(ivec2(vScreenCoord * vec2(textureSize(primaryTexture, 0))));
+    color = mix(color, min(all, vec4(1.0)), share * min(1.0, 4.0 * sees));`}
   }`;
 
 /* -------------------------------------------- */
@@ -273,7 +370,8 @@ function sightChanges({ children }) {
  */
 function makeFilter({ container, what, last = false, sight = false }, { seen, ...from }, beside) {
   const filter = new PIXI.Filter(FILTER_VERTEX, filterFragment(what), {
-    ...from, screenDimensions: [1, 1], visionTexture: seen, hasVision: false, primaryTexture: null, saturation: 0, colorTint: [1, 1, 1]
+    ...from, screenDimensions: [1, 1], visionTexture: seen, hasVision: false, darknessLevelTexture: null, ambientDarkness: [0, 0, 0],
+    ambientDaylight: [1, 1, 1], primaryTexture: null, saturation: 0, colorTint: [1, 1, 1]
   });
   if ( sight ) Object.defineProperty(filter, "enabled", { get: () => !!sightChanges(container) });
   if ( beside ) {
@@ -282,7 +380,9 @@ function makeFilter({ container, what, last = false, sight = false }, { seen, ..
   const copy = last ? new PIXI.Filter() : null;
   filter.apply = function(manager, input, output, clear) {
     Object.assign(this.uniforms, {
-      screenDimensions: canvas.screenDimensions, hasVision: canvas.visibility.visible, primaryTexture: canvas.primary.renderTexture, ...(sight ? sightChanges(container) : {})
+      screenDimensions: canvas.screenDimensions, hasVision: canvas.visibility.visible, primaryTexture: canvas.primary.renderTexture,
+      darknessLevelTexture: canvas.effects.illumination.renderTexture, ambientDarkness: canvas.colors.ambientDarkness.rgb,
+      ambientDaylight: canvas.colors.ambientDaylight.rgb, ...(sight ? sightChanges(container) : {})
     });
     if ( copy ) {
       const { width, height } = canvas.app.renderer.screen;
@@ -321,7 +421,7 @@ function wallsOnGuide(field, currentView) {
   });
   const mesh = new PIXI.Mesh(geometry, shader);
   mesh.state.blend = false;
-  const wallTexture = PIXI.BaseTexture.fromBuffer(field.wallTable, field.wallTable.length / 8, 2, {
+  const wallTexture = PIXI.BaseTexture.fromBuffer(field.wallTable, field.wallTable.length / 12, 3, {
     format: PIXI.FORMATS.RGBA, type: PIXI.TYPES.FLOAT, scaleMode: PIXI.SCALE_MODES.NEAREST, alphaMode: PIXI.ALPHA_MODES.NPM, mipmap: PIXI.MIPMAP_MODES.OFF
   });
   const mapPlace = [0, 0, 1];

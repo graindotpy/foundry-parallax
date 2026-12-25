@@ -267,7 +267,10 @@ outer one of its two outlines.
   both ends of a thick wall or a pillar. All pixels across a wall look at the same spots, so what is seen of its top ends
   straight across it.
   - A top is seen when one of the spots is. It is lit like the brighter side, and where both sides are about as bright, it
-    goes over from one into the other. Light only counts where it can be seen, so that a lamp next door doesn't show.
+    goes over from one into the other. Light only counts where it can be seen, so that a lamp next door doesn't show. Where
+    two walls meet, what goes by the one goes over into what goes by the other.
+  - A side is lit like the floor in front of it, and unlit where that can't be seen. In a corner that spot of floor could be
+    past the next wall, so there a side goes by the nearest floor that is still in the same room.
   - The colour of a lamp, or of a token's sight, goes by how bright the picture under it is, so it is worked out again for
     the wall's own paint. In some places Foundry also draws the picture itself anew: in the light of a lamp, for darkvision
     or when the lamp changes its luminosity, contrast and the like, and as a token sees it that has a colour of its own. A
