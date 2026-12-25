@@ -166,7 +166,8 @@ export const LOOK = `
       // that is higher already, go no further than up to it.
       highp float beyond = (narrow == 0.0) ? met.x : (met.w < 0.0) ? met.y : met.z, next = min(longest, -met.x);
       gap = (beyond < 0.0) ? narrow : abs(met.w);
-      next = min(next, (beyond < 0.0) ? -beyond : max(longest / 8.0, (gap * (1.0 + lean) * (1.0 + lean)) / (reliefSides.x * away)));
+      highp float least = max(longest / 8.0, (lean - low) / float(200 - i)); // Far enough to get to the ground, right along a side too.
+      next = min(next, (beyond < 0.0) ? -beyond : max(least, (gap * (1.0 + lean) * (1.0 + lean)) / (reliefSides.x * away)));
       clear = lean;
       before = met;
       lean = max(low, lean - next - 0.00001);
