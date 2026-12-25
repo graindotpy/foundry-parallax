@@ -381,11 +381,31 @@ test("a thick wall or a pillar with walls on both sides is known by its middle",
 });
 
 test("a thin wall isn't thick at a sharp corner", () => {
-  const [cos, sin] = [Math.cos(0.35), Math.sin(0.35)], [x, y] = [6 - (1.5 * cos), 1.5 * sin];
-  const upper = [[x + (0.1 * sin), 5 - y - (0.1 * cos)], [6 + (0.1 / sin), 5]], lower = [[6 - (0.1 / sin), 5], [x - (0.1 * sin), 5 - y + (0.1 * cos)]];
-  const outline = [...upper, [upper[0][0], 10 - upper[0][1]], [lower[1][0], 10 - lower[1][1]], ...lower];
-  const field = heightsOf([{ height: 20, outline }], 10, 10, { walls: [[x, 5 - y, 6, 5], [6, 5, x, 5 + y]] });
-  for ( const at of [0.1, 0.5, 0.9] ) assert.equal(wallAt(field, x + (at * 1.5 * cos), 5 - y + (at * 1.5 * sin)).half, 0, `${at} along`);
+  // Two walls that meet at twice this angle. Close to the corner they are one, up to more than half of their length in the sharpest.
+  for ( const turn of [0.155, 0.23, 0.35, 0.46] ) {
+    for ( const [cells, length] of [[15, 1.5], [28, 1.4], [32, 3]] ) {
+      const [cos, sin] = [Math.cos(turn), Math.sin(turn)], [x, y] = [6 - (length * cos), length * sin];
+      const upper = [[x + (0.1 * sin), 5 - y - (0.1 * cos)], [6 + (0.1 * sin), 5 - (0.1 * cos)]], lower = [[6 - (0.1 / sin), 5], [x - (0.1 * sin), 5 - y + (0.1 * cos)]];
+      const outline = [...upper, ...upper.toReversed().map(([across, down]) => [across, 10 - down]), [lower[1][0], 10 - lower[1][1]], ...lower];
+      const field = heightsOf([{ height: 20, outline }], 10, 10, { cells, walls: [[x, 5 - y, 6, 5], [6, 5, x, 5 + y]] });
+      for ( const side of [-1, 1] ) {
+        for ( const at of [0.1, 0.5, 0.9] ) {
+          assert.equal(wallAt(field, x + (at * length * cos), 5 + (side * (1 - at) * y)).half, 0, `${turn} to a side, ${cells} cells, ${length} long, ${at} along`);
+        }
+      }
+    }
+  }
+});
+
+test("a thin wall isn't thicker where others cross it", () => {
+  const posts = [2.5, 3, 3.5, 4], side = to => posts.flatMap(x => [[x - 0.15, 5 + (0.15 * to)], [x - 0.15, 5 + to], [x + 0.15, 5 + to], [x + 0.15, 5 + (0.15 * to)]]);
+  const outline = [[2, 4.85], ...side(-1), [4.5, 4.85], [4.5, 5.15], ...side(1).reverse(), [2, 5.15]];
+  const field = heightsOf([{ height: 20, outline }], 10, 10, { walls: [[2, 5, 4.5, 5], ...posts.map(x => [x, 4, x, 6])] });
+  for ( const at of [2.25, 2.75, 3.25, 3.75, 4.25] ) {
+    const { half, top } = wallAt(field, at, 5);
+    assert.equal(half, 0, `at ${at}`);
+    assert.ok(Math.max(top[0], top[1]) < 0.17, `at ${at} it goes ${top.slice(0, 2)} to its sides`);
+  }
 });
 
 test("walls are cut where others end or cross, and know how wide the corner is on either side", () => {

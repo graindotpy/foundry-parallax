@@ -915,10 +915,15 @@ try {
     const dark = { tokenVision: true, environment: { darknessLevel: 1, globalLight: { enabled: false } } };
     // With its luminosity turned up a lamp also shows the map's picture brighter than it is.
     const night = (at, more) => makeScene(`Night ${at}`, PICTURES.rooms, { ...setup, scene: dark, lights: [{ at, config: { bright: 60, dim: 60, attenuation: 0, luminosity: 0.7 } }], ...more });
-    await show(await night([7, 5]));
+    const crate = { name: "Crate", height: 29, box: [12.15, 8, 0.7, 0.6] };
+    await show(await night([7, 5], { plan: { areas: [...setup.plan.areas, crate] } }));
     await see();
     seen = await bright("9 walls, a light in the room");
     check("a light in the room lights the tops of its walls", sees(seen) && matches(seen) && hides(seen) && ((await added()) === "1,1,1,1,1"), JSON.stringify(seen));
+    // The crate stands next door, right at the wall between the rooms, and is almost as high as that.
+    await look([12, 8.3, 5], { save: "9 walls, a crate next door" });
+    const behind = await page.evaluate(() => [12.16, 12.17, 12.18, 12.25, 12.5].map(x => Math.max(...gspxTest.pixel(x, 8.3, 29))));
+    check("what stands right behind a wall stays hidden, even if it is almost as high", Math.max(...behind) < 110, behind.join());
     await show(await night([15, 5]));
     await see();
     seen = await bright("9 walls, a light next door");
@@ -995,21 +1000,40 @@ try {
     check("where a very thick wall ends at another, its top is whole, and nothing past it is seen", (Math.min(...meets) > 150) && (Math.max(...right) < 60), JSON.stringify([meets, right]));
 
     // A thin wall that meets a thick block, a pillar with walls around it, and one so close to the wall between the rooms that it
-    // leans over it.
+    // leans over it. A crate right at that wall does so too, but is lower, and so is the wall that ends at the block.
     const block = [[3.15, 3.15], [11.85, 3.15], [11.85, 11.85], [6, 11.85], [6, 9], [3.15, 9]];
     const pillar = [[6.5, 4.5], [7.7, 4.5], [7.7, 5.7], [6.5, 5.7]], around = pillar.map((corner, i) => [...corner, ...pillar[(i + 1) % 4]]);
     await show(await makeScene("Walls and a block", PICTURES.rooms, {
-      ...setup, walls: [...WALLS, ...around], scene: { tokenVision: true },
-      plan: { areas: [{ name: "Walls", height: 30, outline: [ring, block, rooms[1]] }, { name: "Pillars", height: 30, outline: [pillar, [[11.2, 5], [11.8, 5], [11.8, 5.6], [11.2, 5.6]]] }] }
+      ...setup, walls: [...WALLS, ...around, [6, 10, 9, 10]], scene: { tokenVision: true },
+      plan: { areas: [
+        { name: "Crate", height: 25, box: [11.2, 8, 0.8, 0.6] }, { name: "Walls", height: 30, outline: [ring, block, rooms[1]] },
+        { name: "Pillars", height: 30, outline: [pillar, [[11.2, 5], [11.8, 5], [11.8, 5.6], [11.2, 5.6]]] }, { name: "Low wall", height: 20, box: [6, 9.85, 3, 0.3] }
+      ] }
     }));
     await see();
     await look([5, 7.5, 20], { save: "9 walls, a thick block and pillars" });
     const beside = await page.evaluate(() => Object.fromEntries(Object.entries({
-      wall: [7, 7.5, 8, 8.5, 8.9].map(y => [2.9, y]), pillar: [[6.6, 4.6], [7.6, 4.6], [7.1, 5.1], [6.6, 5.6], [7.6, 5.6]], leaning: [11.3, 11.5, 11.7, 11.78].map(x => [x, 5.3])
-    }).map(([name, spots]) => [name, spots.map(([x, y]) => Math.max(...gspxTest.pixel(x, y, 30)))])));
+      wall: [7, 7.5, 8, 8.5, 8.9].map(y => [2.9, y]), pillar: [[6.6, 4.6], [7.6, 4.6], [7.1, 5.1], [6.6, 5.6], [7.6, 5.6]], leaning: [11.3, 11.5, 11.7, 11.78].map(x => [x, 5.3]),
+      crate: [11.3, 11.5, 11.7, 11.77, 11.82].map(x => [x, 8.3, 25]), low: [6.03, 6.07, 6.12, 6.3, 7].map(x => [x, 10.08, 20])
+    }).map(([name, spots]) => [name, spots.map(([x, y, height = 30]) => Math.max(...gspxTest.pixel(x, y, height)))])));
     check("a thin wall is seen right up to the thick block that it meets", Math.min(...beside.wall) > 150, beside.wall.join());
     check("a pillar with walls around it is seen whole", Math.min(...beside.pillar) > 150, beside.pillar.join());
     check("a pillar that leans over a wall is seen whole", Math.min(...beside.leaning) > 150, beside.leaning.join());
+    check("so is something lower, right up to the wall that it stands at", Math.min(...beside.crate) > 150, beside.crate.join());
+    check("a low wall is seen whole right up to the higher one that it ends at", Math.min(...beside.low) > 150, beside.low.join());
+
+    // Two walls that meet at a sharp corner, where they are one for longer than they are thick. The token sees the front of the
+    // first one. The other goes back behind it, out of sight.
+    const spike = [[3.1, 6.87], [8.03, 7.85], [8.01, 8.15], [6.15, 8.34], [6.15, 11.9], [5.85, 11.9], [5.85, 8.06], [6.99, 7.95], [3.1, 7.17]];
+    await show(await makeScene("Walls at a sharp corner", PICTURES.rooms, {
+      ...setup, walls: [...WALLS, [3, 7, 8, 8], [8, 8, 6, 8.2], [6, 8.2, 6, 12]], tokens: [{ ...setup.tokens[0], at: [9, 4] }], scene: { tokenVision: true },
+      plan: { areas: [...setup.plan.areas, { name: "Spike", height: 30, outline: spike }] }
+    }));
+    await see();
+    await look([7, 7, 10], { save: "9 walls, a sharp corner that goes back" });
+    const [front, back] = await page.evaluate(() => [[[4.5, 7.3], [6, 7.6], [7, 7.8]], [[6.2, 8.18], [6.6, 8.14], [7, 8.1], [7.3, 8.07]]]
+      .map(spots => spots.map(([x, y]) => Math.max(...gspxTest.pixel(x, y, 30)))));
+    check("at a sharp corner the wall in front is seen, and nothing of the one that goes back behind it", (Math.min(...front) > 150) && (Math.max(...back) < 60), JSON.stringify([front, back]));
 
     // A raised wall gets the colour that Foundry gives the same paint when it is flat, whatever the floor. The flat paint is
     // measured a little way from the line that blocks light, because light fades over the last bit before it. Two lamps may
