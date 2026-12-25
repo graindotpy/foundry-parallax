@@ -121,9 +121,9 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `tiles` | How tiles stand up. |
 | `origin` | Where the areas' positions are measured from, if not the scene's corner. For a map that is a tile: the tile's corner, such as `[4, 2]`. |
 | `backdrop` | The height of the scene's background when the map is a tile over it, such as `-200` for a storm far below. |
-| `picture`, `white`, `black` | A picture in shades of grey, stretched over the map, that gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
+| `picture`, `white`, `black` | The path of a picture in shades of grey, which is stretched over the map and gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
 | `size` | Its size in squares. Not needed to change a scene, but a plan with the wrong size is refused, so it can't end up on the wrong map. |
-| `scene`, `square`, `units`, `map` | The scene's name, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
+| `scene`, `id`, `square`, `units`, `map` | The scene's name and id, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
 
 | For an area | |
 | --- | --- |
@@ -134,7 +134,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `base` | `rooted`, `leaning` and `stairs`: the height of its foot. If left out, it stands on whatever lies underneath. |
 | `slope` | `rooted`: how many squares in from its outline it reaches its full height. If left out, it rises all the way to the middle. |
 | `direction` | `leaning`: which way its raised end points. `stairs`: which way they go up. 0 is the top of the map, 90 the right side. |
-| `steps` | `stairs`: how many steps to cut one outline into. |
+| `steps` | `stairs`: how many steps to cut one outline into, 100 at most. |
 | `climb` | `stairs`: how much higher the floor at the top is than that at the foot. 0 if left out. |
 | `remove` | `true` takes the area away. |
 
@@ -143,12 +143,15 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `tile` | Its id, or the file name of its picture, which stands for every tile with that picture. In a plan that is only for a preview any name will do for an id, along with the file name in `picture`. |
 | `shape` | `auto` (how every tile starts): a tile on the floor follows the heights of the map and an overhead one is flat. `flat`: it never moves. Or `level`, `rooted` or `leaning`, going by the outline of what is in its picture. |
 | `height`, `base`, `slope`, `direction` | As for an area, but a `leaning` tile's direction goes by its picture: 0 is the top of the picture. `base` starts at 0. |
-| `at`, `overhead`, `rotation`, `picture` | Where and what it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |
+| `picture`, `at`, `rotation`, `elevation`, `overhead`, `hidden` | What and where it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |
 
 A plan only has to hold what should change: `{ "areas": [{ "name": "Peak", "height": 90 }] }` changes that one height.
 Everything it doesn't mention stays as it is, unless it is used with `replace`. An area's new `outline`, `circle` or `box`
-takes the place of what it had. A plan is checked as a whole before anything is saved. If something is wrong with it, the
-error lists every problem and nothing changes. Nothing changes either if a part of it can't be saved.
+takes the place of what it had, and `null` puts a setting back to what it is when it is left out. An area keeps its place
+in the list, and a new one goes on top of the others: for another order, use the whole plan with `replace`.
+
+A plan is checked as a whole before anything is saved. If something is wrong with it, the error lists every problem and
+nothing changes. Nothing changes either if a part of it can't be saved.
 
 ## API
 
