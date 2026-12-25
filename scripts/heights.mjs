@@ -224,30 +224,29 @@ export function distanceToLine(x, y, [x1, y1], [x2, y2]) {
   return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
 }
 
+/** A spot with this much of the most room that there is for a label will do, if it is nearer the middle. */
+const ROOMY = 0.8;
+
 /**
- * A spot well inside a part, for its label: of a grid of spots, the one furthest from the part's outline and holes.
+ * A spot well inside a part, for its label: of a grid of spots, those that are about as far from the part's outline and
+ * holes as any, and of these the one nearest the middle.
  * @param {[number, number][][]} rings        The part
  * @param {[number, number][][][]} [above]    Parts that may lie on top of it, to keep clear of if there is room
  * @returns {[number, number]}
  */
 export function labelSpot(rings, above = []) {
-  // From the middle outwards, so that of equally good spots the one nearest the middle is taken.
-  const steps = Array.from({ length: 23 }, (_, i) => 0.5 + (((i % 2) ? -(i + 1) : i) / 48));
+  const steps = Array.from({ length: 23 }, (_, i) => (i + 1) / 24);
   const reach = ([ring]) => [0, 1].map(axis => ring.map(point => point[axis])).flatMap(values => [Math.min(...values), Math.max(...values)]);
-  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top;
+  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top, middle = [left + (across / 2), top + (down / 2)];
   const covers = above.filter(part => { const [l, r, t, b] = reach(part); return (l < right) && (r > left) && (t < bottom) && (b > top); });
   const edges = [rings, ...covers].flat().flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
   const isOn = (part, x, y) => part.filter(ring => inRing(ring, x, y)).length === 1;
-  let best = null, most = 0;
-  for ( const u of steps ) {
-    for ( const v of steps ) {
-      const x = left + (across * u), y = top + (down * v);
-      if ( !isOn(rings, x, y) || covers.some(part => isOn(part, x, y)) ) continue;
-      const away = Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to)));
-      if ( away > most + 1e-9 ) { most = away; best = [x, y]; }
-    }
-  }
-  return best ?? (covers.length ? labelSpot(rings) : [left + (across / 2), top + (down / 2)]);
+  const spots = steps.flatMap(u => steps.map(v => [left + (across * u), top + (down * v)]))
+    .filter(([x, y]) => isOn(rings, x, y) && !covers.some(part => isOn(part, x, y)))
+    .map(([x, y]) => ({ at: [x, y], room: Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to))), off: Math.hypot(x - middle[0], y - middle[1]) }));
+  if ( !spots.length ) return covers.length ? labelSpot(rings) : middle;
+  const enough = ROOMY * Math.max(...spots.map(({ room }) => room));
+  return spots.filter(({ room }) => room >= enough).reduce((best, spot) => (spot.off < best.off ? spot : best)).at;
 }
 
 /** How finely to divide a map of this many squares into cells: the number of cells along one side of a square. */

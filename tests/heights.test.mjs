@@ -76,6 +76,15 @@ test("a label sits well inside its part, even in a bent one or around a hole", (
   }
 });
 
+test("a label sits near the middle of a frame, beside its hole", () => {
+  const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  // The last one is as wide all round, but the spots that are tried come closer to the middle of its top.
+  for ( const [width, height] of [[10, 20], [20, 10], [10, 24]] ) {
+    const [x, y] = labelSpot([box(0, 0, width, height), box(2, 2, width - 4, height - 4)]);
+    assert.ok(Math.hypot(x - (width / 2), y - (height / 2)) < 4.5, `${width} by ${height}: ${x}, ${y}`);
+  }
+});
+
 test("a label keeps clear of what lies on top of its part, if there is room", () => {
   const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
   const [x, y] = labelSpot([square], [[box(4, 4, 4, 4)], [box(20, 20, 2, 2)]]);
