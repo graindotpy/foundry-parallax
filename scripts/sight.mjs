@@ -8,9 +8,10 @@
  *
  * The guide is a picture of the screen that says for each pixel with a raised wall on it where on the ground that bit of
  * wall is, and which of the walls that block sight it belongs to. Filters go by that wall to correct what is seen now (the
- * vision mask), what was seen before (the fog) and the light. Whatever else stands close to such a wall can lean over it, and
- * is seen and lit like the ground right under it.
+ * vision mask), what was seen before (the fog) and the light. Raised doors are on the guide too, with how far around them to
+ * look. Whatever else stands close to such a wall can lean over it, and is seen and lit like the ground right under it.
  */
+import { onGuide } from "./doors.mjs";
 import { placeOnSheet } from "./heights.mjs";
 import { LOOK } from "./shader.mjs";
 import { followingPiece, shaderValues } from "./view.mjs";
@@ -189,7 +190,7 @@ const filterFragment = what => `#version 300 es
 
 /* -------------------------------------------- */
 
-/** What is in use on the scene on screen, or null: the guide, and what each filter was added to. */
+/** What is in use on the scene on screen, or null: the guide with the walls and doors on it, and what each filter was added to. */
 let active = null;
 
 let Guide = null;
@@ -294,14 +295,20 @@ function makeFilter({ container, what, last = false, sight = false }, { seen, ..
 }
 
 /**
- * Show raised walls whole on the scene on screen, if it has any.
+ * Show raised walls and doors whole on the scene on screen, if it has any.
  * @param {object|null} field               The heights of the map, from makeField in pieces.mjs
  * @param {() => import("./view.mjs").View} currentView
+ * @param {DoorMesh[]} doors                The doors that are raised
+ * @param {(mesh: DoorMesh, values: object) => void} place    Fills in the values of the shader for one of them
  */
-export function shapeSight(field, currentView) {
-  if ( active?.field === field ) return;
-  clearSight();
-  if ( field?.walled ) active = { field, ...start(wallsOnGuide(field, currentView)) };
+export function shapeSight(field, currentView, doors, place) {
+  const walled = field?.walled ? field : null;
+  if ( (active?.walled !== walled) || !(walled || doors.length) ) clearSight();
+  if ( !walled && !doors.length ) return;
+  active ??= start(walled && wallsOnGuide(walled, currentView), walled);
+  for ( const { mesh } of active.doors ) mesh.destroy();
+  active.doors = doors.map(door => onGuide(door, place));
+  for ( const { mesh } of active.doors ) active.guide.addChild(mesh);
 }
 
 /** The part of the guide with the raised walls of the map on it, and what else the filters go by: where the walls are. */
@@ -331,12 +338,13 @@ function wallsOnGuide(field, currentView) {
   return { mesh, fill, wallTexture, mapPlace };
 }
 
-/** Add the guide and the filters that go by it. */
-function start({ mesh, fill, wallTexture, mapPlace }) {
+/** Add the guide and the filters that go by it. Doors can be raised where no wall is. */
+function start(walls, walled) {
+  const { wallTexture = null, mapPlace = [0, 0, 1] } = walls ?? {};
   Guide ??= makeGuideClass();
   const guide = canvas.hidden.addChildAt(new Guide(), 0);
-  guide.addChild(mesh);
-  guide.fill = fill;
+  if ( walls ) guide.addChild(walls.mesh);
+  guide.fill = () => [walls, ...active.doors].map(part => part?.fill()).join();
 
   // If a later Foundry makes this picture in another way, there are no distances on it and the tops of walls would turn black.
   const works = guide.renderTexture.baseTexture.type === PIXI.TYPES.HALF_FLOAT;
@@ -352,7 +360,7 @@ function start({ mesh, fill, wallTexture, mapPlace }) {
     return { container, filter, area };
   });
   canvas.masks.vision.renderDirty = true;
-  return { guide, wallTexture, seen, added };
+  return { walled, guide, wallTexture, seen, added, doors: [] };
 }
 
 /** Go back to how Foundry does it. */
@@ -366,7 +374,7 @@ export function clearSight() {
     container.filterArea = area;
   }
   if ( !guide.destroyed ) guide.destroy({ children: true });
-  wallTexture.destroy();
+  wallTexture?.destroy();
   seen.destroy(true);
   if ( canvas.masks?.vision ) canvas.masks.vision.renderDirty = true;
 }

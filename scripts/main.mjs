@@ -135,11 +135,17 @@ Hooks.on("updateScene", (scene, changes) => {
   drawLabels();
 });
 
-// Raised walls look at the scene's walls to tell where they are seen from. Pasting can make many at once.
+// Raised walls look at the scene's walls to tell where they are seen from, and doors stand between them. Pasting can make many
+// at once.
 const wallsChanged = foundry.utils.debounce(shapeScene, 100);
 for ( const change of ["create", "update", "delete"] ) {
   Hooks.on(`${change}Wall`, wall => { if ( wall.parent?.isView ) wallsChanged(); });
 }
+
+// The picture of a door is added once it has been loaded, which can be later than the wall that it belongs to.
+Hooks.once("canvasInit", ({ primary }) => {
+  primary.on("childAdded", mesh => { if ( mesh instanceof foundry.canvas.containers.DoorMesh ) wallsChanged(); });
+});
 
 Hooks.on("updateLevel", level => {
   if ( !level.parent?.isView ) return;

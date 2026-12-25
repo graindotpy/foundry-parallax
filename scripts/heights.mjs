@@ -701,6 +701,46 @@ function tellApart({ sheet, faces, cols, rows, sides, laid, floor }) {
   return { numbers, cols: across, rows: tall };
 }
 
+/** Where to look for the walls beside a door, in squares: past its ends and a little before them, and to both sides of it. */
+const DOORPOST = Object.freeze({ past: 0.5, before: 0.25, aside: 0.25, step: 0.05 });
+
+/**
+ * What a door stands on, and how high the walls are that it stands between.
+ *
+ * Only raised walls count, and not a platform or stairs next to the door. A door is no higher than what it hangs in, so of the
+ * walls at its two ends the lower one counts, and without a raised wall at both ends it has none.
+ * @param {ReturnType<typeof mapHeights>} field
+ * @param {[number, number, number, number]} door    Across and down of both its ends, in squares from the map's top left corner
+ * @returns {{floor: number, wall: number}}          The height of the floor, and that of the walls or 0
+ */
+export function besideDoor({ sheet, cols, rows, cells }, [x1, y1, x2, y2]) {
+  const length = Math.hypot(x2 - x1, y2 - y1), along = [(x2 - x1) / length, (y2 - y1) / length];
+  /** What is this far along the door from its first end, and this far to the side? */
+  const at = (far, aside) => {
+    const col = Math.floor((x1 + (far * along[0]) - (aside * along[1])) * cells);
+    const row = Math.floor((y1 + (far * along[1]) + (aside * along[0])) * cells);
+    if ( !((col >= 0) && (row >= 0) && (col < cols) && (row < rows)) ) return { height: 0, isWall: false };
+    const i = 4 * ((row * cols) + col);
+    return { height: heightOf(sheet, i), isWall: sheet[i + 3] >= 1 };
+  };
+  const wallAt = (end, way) => {
+    const { past, before, aside, step } = DOORPOST;
+    let most = 0;
+    for ( let far = -before; far <= past; far += step ) {
+      for ( let off = -aside; off <= aside; off += step ) {
+        const { height, isWall } = at(end + (way * far), off);
+        if ( isWall ) most = Math.max(most, height);
+      }
+    }
+    return most;
+  };
+  // Most of the doorway decides, so that a post in the middle doesn't count.
+  const floorAt = aside => [0.3, 0.4, 0.5, 0.6, 0.7].map(part => at(part * length, aside).height).sort((a, b) => a - b)[2];
+  // On the edge of a platform or a pit it stands on the ground beside that.
+  const [one, other] = [floorAt(-0.05), floorAt(0.05)];
+  return { floor: (Math.abs(one) < Math.abs(other)) ? one : other, wall: Math.min(wallAt(0, -1), wallAt(length, 1)) };
+}
+
 /**
  * The lowest and highest height that can be seen in each square of a map, allowing for how far things lean. Where both
  * are 0 the map looks flat, so there is nothing to work out.

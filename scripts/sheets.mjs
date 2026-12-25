@@ -108,6 +108,7 @@ function makeSceneFields() {
   const words = key => ({ label: `GSPX.${key}.Label`, hint: `GSPX.${key}.Hint` });
   return new SchemaField({
     backdrop: new NumberField({ nullable: false, initial: 0, ...words("Backdrop") }),
+    doors: new NumberField({ min: 0, ...words("Doors") }),
     picture: new FilePathField({ categories: ["IMAGE"], ...words("Picture") }),
     white: new NumberField({ nullable: false, initial: 0, ...words("White") }),
     black: new NumberField({ nullable: false, initial: 0, ...words("Black") })
@@ -154,7 +155,7 @@ export function onRenderSceneConfig(app, root) {
   const group = (key, value) => sceneFields[key].toFormGroup({ localize: true, units: (key === "picture") ? undefined : units, rootId: app.id }, { value });
   const pictureSet = make("fieldset", {}, make("legend", { textContent: say("Picture.Title") }),
     group("picture", saved.picture ?? ""), group("white", saved.white ?? 0), group("black", saved.black ?? 0));
-  const section = addTab(app, root, areaSet, group("backdrop", saved.backdrop ?? 0), pictureSet);
+  const section = addTab(app, root, areaSet, group("backdrop", saved.backdrop ?? 0), group("doors", saved.doors ?? null), pictureSet);
   if ( !section ) return;
 
   const tryOut = () => {
