@@ -227,6 +227,8 @@ test("a token on a raised or lowered floor gives a warning", () => {
   const ring = { ...pit, outline: [pit.outline, [[2, 2], [4, 2], [4, 4], [2, 4]]] };
   assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [ring] }).report.warnings, []);
   assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [{ ...pit, height: -5 }] }).report.warnings, [], "nobody notices one square");
+  const upstairs = withLevels(undefined, { tokens: ["map", "attic"].map(level => ({ ...tokens[0], name: level, level })) });
+  assert.deepEqual(changePlan(upstairs, map, { areas: [pit] }).report.warnings.map(({ data }) => data.token), ["map"], "only those on the map's own level");
 });
 
 test("a flight of stairs keeps its own settings, and only areas can be one", () => {

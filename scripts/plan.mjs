@@ -452,6 +452,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
 
   // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   for ( const token of scene.tokens ?? [] ) {
+    if ( mapLevel(scene) && (token.level !== mapLevel(scene).id) ) continue; // It stands on another floor.
     const x = ((token.x - map.x) / scene.grid.size) + (token.width / 2) - origin[0];
     const y = ((token.y - map.y) / scene.grid.size) + (token.height / 2) - origin[1];
     const under = shapes.findLast(holds(x, y)), height = (under?.shape === "stairs") ? topOf(under, x, y) : under?.height;
