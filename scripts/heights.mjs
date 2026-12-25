@@ -9,6 +9,10 @@
 const MOST_CELLS = 2_500_000;
 const FINEST = 32;
 
+/** The same for the sheet of a block. That is fine enough for a candle, and BEHIND in view.mjs stays within AROUND. */
+const MOST_BLOCK_CELLS = 512 * 512;
+const FINEST_BLOCK = 128;
+
 /* -------------------------------------------- */
 /*  How a piece rises                           */
 /* -------------------------------------------- */
@@ -247,9 +251,15 @@ export function labelSpot(rings, above = []) {
   return best ?? (covers.length ? labelSpot(rings) : [left + (across / 2), top + (down / 2)]);
 }
 
-/** How finely to divide a map of this many squares into cells: the number of cells along one side of a square. */
-export function cellsPerSquare(across, down) {
-  return Math.min(FINEST, Math.max(1, Math.floor(Math.sqrt(MOST_CELLS / (across * down)))));
+/**
+ * How finely to divide a map of this many squares into cells: the number of cells along one side of a square.
+ * @param {number} across
+ * @param {number} down
+ * @param {number} [most]      For a block: the most cells in all, and along one side of a square
+ * @param {number} [finest]
+ */
+export function cellsPerSquare(across, down, most = MOST_CELLS, finest = FINEST) {
+  return Math.min(finest, Math.max(1, Math.floor(Math.sqrt(most / (across * down)))));
 }
 
 /** Cells this near a sheer side have the height on both sides of it, so that the side is exactly at the outline... */
@@ -383,11 +393,11 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * @param {[number, number]} [map.origin] Where the areas' positions are measured from, in squares
  * @param {(cols: number, rows: number) => Float32Array} [map.ground]   The heights underneath the areas, if not all 0
  * @param {[number, number, number, number][]} [map.walls]   The walls that block sight: across and down of both ends, in squares
+ * @param {number} [map.cells]           How finely to divide it, from cellsPerSquare
  * @returns {{sheet: Float32Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean}}
  *   walled: does any raised part belong to a wall that blocks sight?
  */
-export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [] }) {
-  const cells = cellsPerSquare(across, down);
+export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [], cells = cellsPerSquare(across, down) }) {
   const cols = Math.ceil(across) * cells, rows = Math.ceil(down) * cells;
   const sheet = new Float32Array(4 * cols * rows), floor = ground?.(cols, rows);
   for ( let i = 0; i < sheet.length; i += 4 ) {
@@ -524,6 +534,92 @@ export function liesNearHeights({ cols, rows, range }, [x, y, ax, ay, bx, by]) {
   }
   return false;
 }
+
+/* -------------------------------------------- */
+/*  A block                                     */
+/* -------------------------------------------- */
+
+/** The outline of a picture leaves out points that are less than this from a straight line, in pixels. */
+const STRAIGHT = 0.2;
+
+/** Leave out the points of a line that are hardly to the side of it (Douglas and Peucker). */
+function straighten(points) {
+  const [from, to] = [points[0], points.at(-1)];
+  let most = STRAIGHT, at = 0;
+  for ( const [i, [x, y]] of points.entries() ) {
+    const off = distanceToLine(x, y, from, to);
+    if ( off > most ) { most = off; at = i; }
+  }
+  return at ? [...straighten(points.slice(0, at + 1)).slice(0, -1), ...straighten(points.slice(at))] : [from, to];
+}
+
+/**
+ * The outline of what is in a picture: where it is half see-through, to a small part of a pixel.
+ * @param {ArrayLike<number>} alpha    How solid each pixel is, row by row, from 0 to 255
+ * @param {number} width
+ * @param {number} height
+ * @returns {[number, number][][][]}   Its parts, in pixels: each an outer ring together with the holes in it
+ */
+export function traceOutline(alpha, width, height) {
+  const solid = (x, y) => (((x >= 0) && (y >= 0) && (x < width) && (y < height)) ? alpha[(y * width) + x] : 0) - 127.5;
+  const next = new Map(), points = new Map();
+  for ( let y = -1; y < height; y++ ) {
+    for ( let x = -1; x < width; x++ ) {
+      // Go round the middles of four pixels. The outline runs from where that goes out of the picture to where it goes back in.
+      const four = [solid(x, y), solid(x + 1, y), solid(x + 1, y + 1), solid(x, y + 1)];
+      if ( four.every(value => value < 0) || four.every(value => value >= 0) ) continue;
+      for ( let i = 0, out = null; i < 8; i++ ) {
+        const from = four[i % 4], to = four[(i + 1) % 4];
+        if ( (from < 0) === (to < 0) ) continue;
+        const [ax, ay, bx, by] = [[x, y, x + 1, y], [x + 1, y, x + 1, y + 1], [x + 1, y + 1, x, y + 1], [x, y + 1, x, y]][i % 4];
+        const key = `${Math.min(ax, bx)},${Math.min(ay, by)},${ay === by}`, part = from / (from - to);
+        points.set(key, [ax + 0.5 + (part * (bx - ax)), ay + 0.5 + (part * (by - ay))]);
+        if ( to < 0 ) out = key;
+        else if ( out ) next.set(out, key);
+      }
+    }
+  }
+  const rings = [];
+  for ( const start of next.keys() ) {
+    const ring = [points.get(start)];
+    for ( let key = start, to; (to = next.get(key)); key = to ) {
+      ring.push(points.get(to));
+      next.delete(key);
+    }
+    const line = straighten(ring);
+    let area = 0;
+    for ( let i = 1; i < line.length; i++ ) area += ((line[i - 1][0] * line[i][1]) - (line[i][0] * line[i - 1][1])) / 2;
+    if ( Math.abs(area) > 1 ) rings.push({ ring: line.slice(1), area }); // Smaller ones are only specks.
+  }
+
+  // Holes run the other way round. Rings never cross, so from the largest to the smallest a hole is in the last one around it.
+  const parts = [];
+  for ( const { ring, area } of rings.sort((a, b) => Math.abs(b.area) - Math.abs(a.area)) ) {
+    if ( area > 0 ) parts.push([ring]);
+    else parts.findLast(([outer]) => inRing(outer, ...ring[0]))?.push(ring);
+  }
+  return parts;
+}
+
+/**
+ * The heights of a block: a small map with one area on it, which is 1 high and has the outline of what is in a picture.
+ * @param {ArrayLike<number>} alpha    How solid each pixel of the picture is, row by row, from 0 to 255
+ * @param {number} width
+ * @param {number} height
+ * @param {{across: number, down: number}} size    The tile's size in squares, which can stretch its picture
+ * @returns {ReturnType<typeof mapHeights> & {place: number[]}}    With where the picture is on the sheet, for Piece.sheet
+ */
+export function blockHeights(alpha, width, height, { across, down }) {
+  // There is a little room around it, or its sides would be cut off where it goes up to the edge of the picture.
+  const cells = cellsPerSquare(across + 1, down + 1, MOST_BLOCK_CELLS, FINEST_BLOCK), room = (2 * AROUND) / cells;
+  const inSquares = ring => ring.map(([x, y]) => [room + ((x * across) / width), room + ((y * down) / height)]);
+  const parts = traceOutline(alpha, width, height).map(part => part.map(inSquares));
+  const map = mapHeights({ across: across + (2 * room), down: down + (2 * room), cells, areas: [{ shape: "level", height: 1, parts }] });
+  const [left, top, right, bottom] = [room, room, room + across, room + down];
+  return { ...map, place: placeOnSheet(map, [left, top, right, top, right, bottom, left, bottom]) };
+}
+
+/* -------------------------------------------- */
 
 /** The heights in a picture, from black to white. */
 export function greyHeights(pixels, black, white) {

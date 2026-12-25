@@ -70,7 +70,8 @@ pictures.
   leans about half a square: fine for a pillar or a chain. Mountains can take 60 to 150 ft, pits -20 to -60 ft. A pit
   only shows inside its own outline, so a chasm can go down to -120 ft or more.
 - Anything drawn with its foot on the ground (mountains, rocks, cliffs at the map's edge) is `rooted`. A flat top with
-  sheer sides (pillars, walls, plinths, pits) is `level`. Something that hangs in the air is a `level` tile.
+  sheer sides (pillars, walls, plinths, pits) is `level`. A tile with sheer sides (a statue, a crate, a coffin) is a
+  `block`, and one that hangs in the air is `level`.
 - To make a peak, put a smaller, higher rooted area on top of the mountain, and keep it inside the mountain's outline.
 - An outline should follow the drawn edge. Around something `rooted`, just outside it is better than just inside: a strip
   of ground that rises with the rock is harder to see than a strip of rock left behind.
@@ -144,7 +145,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | For a tile | |
 | --- | --- |
 | `tile` | Its id, or the file name of its picture, which stands for every tile with that picture. |
-| `shape` | `auto` (how every tile starts): a tile on the floor follows the heights of the map and an overhead one is flat. `flat`: it never moves. Or `level`, `rooted` or `leaning`, going by the outline of what is in its picture. |
+| `shape` | `auto` (how every tile starts): a tile on the floor follows the heights of the map and an overhead one is flat. `flat`: it never moves. `block`: its top is at one height, and its sides go straight down to its `base`. Or `level`, `rooted` or `leaning`. Its outline is that of what is in its picture. |
 | `height`, `base`, `slope`, `direction` | As for an area, but a `leaning` tile's direction goes by its picture: 0 is the top of the picture. `base` starts at 0. |
 | `at`, `overhead`, `rotation`, `picture` | Where and what it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |
 
@@ -214,7 +215,9 @@ else the size has to come from the picture. Positions match a picture of the who
 - Outlines become one sheet of heights per map, with up to 32 cells along a square (`scripts/heights.mjs`). Cells next to
   a sheer side hold the height on both sides of it and how far away it is, so it is drawn exactly at its outline however
   close the view is. A second sheet with the lowest and highest height around each square lets the shader skip flat
-  ground. `rooted` and `leaning` tiles get a sheet of their own from the see-through parts of their picture.
+  ground. `rooted`, `leaning` and `block` tiles get a sheet of their own from the see-through parts of their picture. That
+  of a `block` is like the map's, with up to 128 cells along a square. Its outline runs where the picture is half
+  see-through, so a soft shadow around the thing stays on the ground.
 - A sheer side takes its colour from nine spots in the picture, 0.02 to 0.14 squares behind its outline. Spots that are
   much darker than the others are left out, because they are the line drawn around the thing. A side gets darker towards
   its foot, and is a little lighter where it faces the top left of the map. A slope keeps the picture's own colours,

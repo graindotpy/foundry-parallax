@@ -140,14 +140,18 @@ export const groundPiece = (field, sheet, distance) => ({ ...followingPiece(fiel
 /**
  * Describe a picture with heights of its own.
  * @param {object} settings
- * @param {string} settings.shape    level, rooted, leaning, or backdrop: level, and going on past its edges
+ * @param {string} settings.shape    level, rooted, leaning, block, or backdrop: level, and going on past its edges
  * @param {number} settings.height
  * @param {number} [settings.base]   The height of the ground that it stands on
+ * @param {ReturnType<import("./heights.mjs").blockHeights>} [block]    For a block: its sheet
  * @returns {Piece}
  */
-export function standingPiece({ shape, height, base = 0 }) {
-  const piece = { follows: false, sheet: [0, 0, 1, 0, 0, 1], base, height, sides: [0, 0], endless: shape === "backdrop" };
-  if ( ["level", "backdrop"].includes(shape) ) return { ...piece, low: height, high: height, foot: height };
+export function standingPiece({ shape, height, base = 0 }, block) {
+  const place = block ? onSheet(block, block.place) : { sheet: [0, 0, 1, 0, 0, 1], sides: [0, 0] };
+  const piece = { follows: false, base, height, endless: shape === "backdrop", ...place };
+  // A block that is lower than what it stands on has no sides to show.
+  const level = ["level", "backdrop"].includes(shape) || ((shape === "block") && (height <= base));
+  if ( level ) return { ...piece, low: height, high: height, foot: height };
   return { ...piece, low: Math.min(base, height), high: Math.max(base, height), foot: base };
 }
 
@@ -163,7 +167,8 @@ export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]
   const perUnit = leanPerUnit(view), leanOf = height => Math.max(DEEPEST, height * perUnit);
   const centre = toPicture(corners, view.x, view.y);
   const [left, top, right, bottom] = piece.endless ? [0, 0, 1, 1] : coveredArea(centre, leanOf(piece.foot), leanOf(piece.high));
-  const across = Math.max(1, Math.hypot(corners[2] - corners[0], corners[3] - corners[1]));
+  const [ax, ay, bx, by] = [2, 3, 6, 7].map(i => corners[i] - corners[i % 2]);
+  const across = Math.max(1, Math.hypot(ax, ay)), down = Math.max(1, Math.hypot(bx, by));
   const sheetValues = (name, { follows, sheet, base, height, low, high, sides }) => ({
     [`${name}Sheet`]: sheet,
     [`${name}Scale`]: [perUnit * base, perUnit * (height - base)],
@@ -176,6 +181,7 @@ export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]
     reliefQuad: [[left, top], [right, top], [right, bottom], [left, bottom]].flatMap(([u, v]) => [...fromPicture(corners, u, v), u, v]),
     reliefCentre: [view.x, view.y, ...centre],
     reliefClip: clip,
+    reliefSun: (piece.follows ? [1, 1] : [(ax + ay) / across, (bx + by) / down]).map(value => value * Math.SQRT1_2),
     reliefEndless: piece.endless,
     ...(ground ? { ...sheetValues("ground", ground), groundMargin: perUnit * ground.margin } : { groundRange: [-1, -1] }) // Lower than anything.
   };

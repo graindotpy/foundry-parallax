@@ -199,6 +199,16 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "auto", slope: 1 }] }), ["NotForShape"]);
 });
 
+test("a tile can be a block that stands on something, and an area can't", () => {
+  const block = { shape: "block", height: 12, base: 3 }, plan = { tiles: [{ tile: "t1", ...block }] };
+  const { height, base, shape } = readPlan(save(makeScene(), changePlan(makeScene(), map, plan)), map).tiles[0];
+  assert.deepEqual({ shape, height, base }, block);
+  assert.deepEqual(readTile({ ...block, slope: 2, direction: null }, true), block);
+  assert.deepEqual(problems({ areas: [{ ...pit, shape: "block" }] }), ["Shape"]);
+  assert.throws(() => changePlan(makeScene(), map, { tiles: [{ tile: "t1", shape: "level", height: 5, base: 3 }] }),
+    ({ problems: [{ key, data }] }) => (key === "NotForShape") && (data.shapes === "block, rooted, leaning"));
+});
+
 test("positions in pixels are caught, and an area may run off the map's edge", () => {
   assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [900, 700, 50] }] }), ["OffTheMap"]);
   assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [-1, 3, 2] }] }), []);
@@ -265,7 +275,7 @@ test("every string the code uses is in the language file", () => {
     ...[...code.matchAll(/\b(?:say|button)\("([\w.]+)"/g)].map(match => match[1]),
     ...[...code.matchAll(/\bproblem\((?:\([^)]*\) \? )?"(\w+)"/g)].map(match => `Problem.${match[1]}`),
     ...["outline", "circle", "box"].map(key => `Problem.Bad.${key}`),
-    ...["auto", "flat", "level", "rooted", "leaning", "stairs"].map(shape => `Shape.${shape}`)
+    ...["auto", "flat", "level", "block", "rooted", "leaning", "stairs"].map(shape => `Shape.${shape}`)
   ];
   assert.ok(keys.length > 40);
   const find = key => key.split(".").reduce((at, part) => at?.[part], strings.GSPX);

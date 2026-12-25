@@ -115,6 +115,7 @@ export const LOOK = `
   uniform highp vec4 reliefCentre;     // the middle of the screen: on the screen, then inside the picture
   uniform highp vec4 reliefClip;       // the part of the screen it may be drawn on
   uniform highp float groundMargin;    // how much more than the picture something on the map has to lean to hide it
+  uniform highp vec2 reliefSun;        // the way that light goes, across and down the sheet: to the bottom right of the screen
   uniform bool reliefEndless;          // does the picture go on past its edges?
   in highp vec2 vPixel;
   in highp vec2 vPicture;
@@ -191,7 +192,7 @@ export const LOOK = `
       seen.outline = seen.at - (cells * (depth * seen.into));
       // Right at the outline the picture is half of what lies in front of the side, so take the colour from just behind it.
       if ( rim ) seen.at += cells * ((behind - depth) * seen.into);
-      highp float facing = dot(seen.into, vec2(0.7071)), up = -foot / max(0.00001, top - foot);
+      highp float facing = dot(seen.into, reliefSun), up = -foot / max(0.00001, top - foot);
       seen.light = 1.0 - (mix(${glsl(SHADE.foot)}, ${glsl(SHADE.top)}, up) * (1.0 - (${glsl(TURN)} * facing)));
     }
     return seen;
@@ -312,6 +313,7 @@ const UNIFORMS = {
   reliefSides: [0, 0],
   reliefSkip: false,
   reliefEndless: false,
+  reliefSun: [0, 0],
   groundHeights: null,
   groundNear: null,
   groundSheet: [0, 0, 1, 0, 0, 1],

@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
-  rootedRise, splitParts, tileRise, toHalfFloats
+  blockHeights, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights,
+  placeOnSheet, rootedRise, splitParts, tileRise, toHalfFloats, traceOutline
 } from "../scripts/heights.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
@@ -238,6 +238,43 @@ test("a tile's soft edge stays on the ground, unless the tile carries on past th
   const rise = tileRise(solid, 20, 20, tile), open = tileRise(solid, 20, 20, { ...tile, open: { left: true } });
   assert.deepEqual([rise[0], rise[21], rise[200], open[200], rise[210]].map(Math.round), [0, 0, 0, 1, 1]);
   near(rise[21], 0, 1e-6, "one cell in from the edge");
+});
+
+/** How solid each pixel of a picture is, 0 to 255, from how far inside its outline the middle of the pixel is. */
+const drawn = (width, height, inside) => Uint8Array.from({ length: width * height }, (_, i) => (
+  Math.min(255, Math.max(0, 127.5 + (255 * inside((i % width) + 0.5, Math.floor(i / width) + 0.5))))
+));
+
+test("the outline of a picture runs along its soft edge, and what is inside a hole is a part of its own", () => {
+  const away = (x, y) => Math.hypot(x - 40, y - 30);
+  const rings = drawn(80, 60, (x, y) => { const r = away(x, y); return Math.max(8 - r, Math.min(r - 14, 25 - r)); });
+  const parts = traceOutline(rings, 80, 60);
+  assert.deepEqual(parts.map(part => part.length), [2, 1]);
+  for ( const [ring, radius] of [[parts[0][0], 25], [parts[0][1], 14], [parts[1][0], 8]] ) {
+    for ( const [x, y] of ring ) near(away(x, y), radius, 0.1, `the ring of ${radius}`);
+    assert.ok(ring.length > 10);
+  }
+});
+
+test("a straight side needs no points of its own, specks are left out, and an empty picture has no outline", () => {
+  const [[box]] = traceOutline(drawn(300, 200, (x, y) => ((x > 20) && (x < 280) && (y > 30) ? 1 : -1)), 300, 200);
+  assert.ok(box.length <= 8, `${box.length} points`);
+  assert.deepEqual([0, 1].flatMap(axis => [Math.min, Math.max].map(end => end(...box.map(point => point[axis])))), [20, 280, 30, 200], "up to the edge of the picture");
+  assert.equal(traceOutline(drawn(50, 50, (x, y) => (((x % 10) < 1) && ((y % 10) < 1) ? 1 : -1)), 50, 50).length, 0);
+  const { low, high } = blockHeights(new Uint8Array(100), 10, 10, { across: 1, down: 1 });
+  assert.deepEqual([low, high], [0, 0]);
+});
+
+test("a block is 1 high exactly up to its outline, in a stretched picture and in a tiny one too", () => {
+  const ring = drawn(100, 100, (x, y) => { const r = Math.hypot(x - 50, y - 50); return Math.min(r - 20, 48 - r); });
+  for ( const [across, down] of [[3, 1], [0.3, 0.3], [12, 9]] ) {
+    const block = blockHeights(ring, 100, 100, { across, down }), [left, top, width, , , height] = block.place;
+    const at = (u, v) => heightAt(block, (left + (u * width)) * (block.cols / block.cells), (top + (v * height)) * (block.rows / block.cells));
+    for ( let angle = 0; angle < 6.28; angle += 0.1 ) {
+      const spot = r => [0.5 + (r * Math.cos(angle)), 0.5 + (r * Math.sin(angle))];
+      assert.deepEqual([0.19, 0.21, 0.35, 0.47, 0.49].map(r => at(...spot(r))), [0, 1, 1, 1, 0], `${across} by ${down}, at ${angle}`);
+    }
+  }
 });
 
 test("a picture is found in the sheet of heights, and one far from any heights is left alone", () => {

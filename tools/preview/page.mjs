@@ -2,7 +2,7 @@
  * The script of the preview page. tools/preview.mjs puts it in the page along with the module's own scripts, the plan
  * and the pictures.
  */
-import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
+import { blockHeights, greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
 import { LEAN, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
@@ -134,14 +134,21 @@ function makeLayers() {
     if ( (given.shape !== "backdrop") && (field.low || field.high) ) {
       made.ground = { piece: groundPiece(field, placeOnSheet(field, corners), plan.square), near: nearby, heights };
     }
-    if ( ["rooted", "leaning"].includes(given.shape) ) {
-      const scale = Math.min(1, TILE_CELLS / Math.max(image.width, image.height));
+    let block;
+    if ( ["rooted", "leaning", "block"].includes(given.shape) ) {
+      const scale = Math.min(1, TILE_CELLS / Math.max(image.width, image.height)), [, , across, down] = at;
       const cols = Math.ceil(image.width * scale), rows = Math.ceil(image.height * scale), pixels = readPixels(image, cols, rows);
-      const solid = Uint8Array.from({ length: cols * rows }, (_, i) => pixels[(4 * i) + 3] >> 7);
-      const rise = tileRise(solid, cols, rows, { ...given, across: at[2], down: at[3], open: openSides(corners, EDGES, 0.02) });
-      made.heights = numbersTexture(rise, cols, rows, gl.R16F, gl.RED, gl.LINEAR);
+      const alpha = Uint8Array.from({ length: cols * rows }, (_, i) => pixels[(4 * i) + 3]);
+      if ( given.shape === "block" ) {
+        block = blockHeights(alpha, cols, rows, { across, down });
+        made.heights = numbersTexture(block.sheet, block.cols, block.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR);
+      }
+      else {
+        const rise = tileRise(alpha.map(value => value >> 7), cols, rows, { ...given, across, down, open: openSides(corners, EDGES, 0.02) });
+        made.heights = numbersTexture(rise, cols, rows, gl.R16F, gl.RED, gl.LINEAR);
+      }
     }
-    return { ...made, piece: standingPiece(given) };
+    return { ...made, piece: standingPiece(given, block) };
   };
   const { backdrop } = settings;
   const tiles = plan.tiles.filter(tile => !tile.hidden && images[tile.picture]).sort((a, b) => a.elevation - b.elevation);
@@ -157,7 +164,7 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", size: "2fv",
+  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", reliefSun: "2fv", size: "2fv",
   groundSheet: "2fv", groundScale: "2fv", groundRange: "2fv", groundSides: "2fv", groundSkip: "1i", groundMargin: "1f"
 };
 

@@ -22,18 +22,21 @@ export const MOD = "grainserver-parallax";
  */
 export const AREA_SHAPES = Object.freeze(["level", "rooted", "leaning", "stairs"]);
 
-/** The shapes that a tile can have as well. */
-const STANDING_SHAPES = Object.freeze(["level", "rooted", "leaning"]);
+/** The shapes with which a tile has a height of its own. */
+const STANDING_SHAPES = Object.freeze(["level", "block", "rooted", "leaning"]);
 
 /**
- * How a tile stands up: the same shapes, or
+ * How a tile stands up: like an area that is level, rooted or leaning, or
  * - auto: a tile lying on the floor follows the heights of the map under it, and an overhead tile is flat
  * - flat: it never moves
+ * - block: its top is at one height, and its sides go straight down to the ground
  */
 export const TILE_SHAPES = Object.freeze(["auto", "flat", ...STANDING_SHAPES]);
 
 /** The settings that some shapes have on top of a height. */
-const EXTRAS = Object.freeze({ level: [], rooted: ["base", "slope"], leaning: ["base", "direction"], stairs: ["base", "direction", "steps", "climb"] });
+const EXTRAS = Object.freeze({
+  level: [], block: ["base"], rooted: ["base", "slope"], leaning: ["base", "direction"], stairs: ["base", "direction", "steps", "climb"]
+});
 const TILE_NUMBERS = Object.freeze(["height", "base", "slope", "direction"]);
 const NUMBERS = Object.freeze([...TILE_NUMBERS, "steps", "climb"]);
 
@@ -318,7 +321,7 @@ function checkShape(given, shape, shapes, item, problem) {
     if ( [undefined, null].includes(given[key]) ) continue;
     if ( !isNumber(given[key]) ) problem("Number", { item, key, value: JSON.stringify(given[key]) });
     else if ( (key !== "height") && !EXTRAS[shape]?.includes(key) ) {
-      problem("NotForShape", { item, key, shape, shapes: AREA_SHAPES.filter(s => EXTRAS[s].includes(key)).join(", ") });
+      problem("NotForShape", { item, key, shape, shapes: shapes.filter(s => EXTRAS[s]?.includes(key)).join(", ") });
     }
   }
 }

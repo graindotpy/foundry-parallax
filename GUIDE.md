@@ -58,10 +58,11 @@ A tile that lies on the floor follows the heights of the map by itself. For anyt
 | Automatic | Follows the map when it lies on the floor, and stays flat when it's overhead | Rugs, rubble, a map that is itself a tile |
 | Flat | Never moves | Anything that has to stay lined up with the grid |
 | Level | All of it is at one height | Hanging chains, roofs, bridges, beams |
+| Block | Its top is at one height and its sides go straight down to the ground | Statues, crates, altars, coffins |
 | Rooted | Its outline stays on the ground and it rises to its middle | Rocks, hills, trees, tents |
 | Leaning | One end is on the ground and it rises to the other end | Leaning spires, ramps, fallen pillars |
 
-A tile with a height goes behind the higher parts of the map, so you don't see a lamp on the far side of a raised wall until you move round it. If a tile disappears for no good reason, it is probably lower than the thing it lies on. Give a roof at least the height of its walls.
+A tile with a height goes behind the higher parts of the map, so you don't see a lamp on the far side of a raised wall until you move round it. If a tile disappears for no good reason, it is probably lower than the thing it lies on. Give a roof at least the height of its walls. For a statue on a platform, put the height of the platform in **Stands at**.
 
 While a tile is selected it is drawn flat and in front of the map, so it lines up with its frame and is easy to place.
 

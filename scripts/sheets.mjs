@@ -11,7 +11,9 @@ import { shapeTile, tryScene } from "./pieces.mjs";
 const TAB = "parallax";
 
 /** The number fields that each shape uses. */
-const USES = { auto: [], flat: [], level: ["height"], rooted: ["height", "base", "slope"], leaning: ["height", "base", "direction"] };
+const USES = {
+  auto: [], flat: [], level: ["height"], block: ["height", "base"], rooted: ["height", "base", "slope"], leaning: ["height", "base", "direction"]
+};
 
 const say = (key, data) => game.i18n.format(`GSPX.${key}`, data);
 

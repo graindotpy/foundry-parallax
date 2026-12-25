@@ -4,7 +4,7 @@
  * Only how a picture is drawn changes. Tiles keep their place, size and settings, so walls, tokens, the grid, light and
  * selecting a tile all work as if everything were flat.
  */
-import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
+import { blockHeights, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
 import { MOD, isOnMapLevel, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { makeReliefShader } from "./shader.mjs";
 import { clearSight, shapeSight } from "./sight.mjs";
@@ -19,6 +19,7 @@ const MOST_CELLS = 512;
  * @property {import("./view.mjs").Piece} piece
  * @property {PIXI.Texture} heights           Its sheet of heights
  * @property {string} source                  What its own heights were made from; empty when they are shared
+ * @property {object|null} block              For a block: what blockHeights says about that sheet
  * @property {boolean} cutOff                 Is it cut off at the edge of the map?
  * @property {boolean} behindMap              Can it go behind higher parts of the map?
  * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
@@ -108,7 +109,7 @@ export function setFlat(value) {
  * @param {{shape: string, height?: number, base?: number, slope?: number, direction?: number}|null} settings
  * @param {boolean} [onMap=true]    Is it on the level of the map? Then what is higher there hides it.
  */
-function shape(mesh, settings, onMap = true) {
+export function shape(mesh, settings, onMap = true) {
   if ( mesh.destroyed ) return;
   const corners = sceneCorners(mesh);
   const follows = settings?.shape === "auto";
@@ -119,7 +120,7 @@ function shape(mesh, settings, onMap = true) {
   let relief = reliefs.get(mesh);
   if ( !relief ) {
     ReliefShader ??= makeReliefShader(place);
-    relief = { source: "", shaderClass: mesh.shader.constructor, onDestroyed: () => flatten(mesh) };
+    relief = { source: "", block: null, shaderClass: mesh.shader.constructor, onDestroyed: () => flatten(mesh) };
     reliefs.set(mesh, relief);
     mesh.setShaderClass(ReliefShader);
     mesh.once("destroyed", relief.onDestroyed);
@@ -127,16 +128,16 @@ function shape(mesh, settings, onMap = true) {
   }
 
   relief.cutOff = liesOnMap(corners, canvas.dimensions.sceneRect);
-  relief.piece = follows ? followingPiece(field, sheet) : standingPiece(settings);
   // From Foundry v14 on, the level on screen can be one from which the map isn't seen.
   relief.behindMap = onMap && !follows && (settings.shape !== "backdrop") && (mapLevel(canvas.scene)?.isVisible ?? true);
-  if ( ["rooted", "leaning"].includes(settings.shape) ) {
+  if ( ["block", "rooted", "leaning"].includes(settings.shape) ) {
     if ( !relief.source || !isHeld(mesh) ) makeHeights(mesh, relief, settings, corners);
   }
   else {
     clearHeights(relief);
     relief.heights = follows ? field.heights : PIXI.Texture.WHITE;
   }
+  relief.piece = follows ? followingPiece(field, sheet) : standingPiece(settings, relief.block);
 }
 
 /** Go back to drawing a picture the way Foundry does. */
@@ -155,6 +156,7 @@ function flatten(mesh) {
 function clearHeights(relief) {
   if ( relief.source ) relief.heights.destroy(true);
   relief.heights = null;
+  relief.block = null;
   relief.source = "";
 }
 
@@ -259,9 +261,9 @@ function inSquares(corners) {
 function makeHeights(mesh, relief, { shape, slope, direction }, corners) {
   const { texture } = mesh;
   const { size, sceneRect } = canvas.dimensions;
-  const across = Math.hypot(corners[2] - corners[0], corners[3] - corners[1]) / size;
-  const down = Math.hypot(corners[6] - corners[0], corners[7] - corners[1]) / size;
-  const tile = { shape, slope, direction, across, down, open: openSides(corners, sceneRect) };
+  // Rounded, because a door that swings doesn't keep its size to the last digit.
+  const [across, down] = [2, 6].map(i => Number((Math.hypot(corners[i] - corners[0], corners[i + 1] - corners[1]) / size).toFixed(3)));
+  const tile = (shape === "block") ? { shape, across, down } : { shape, slope, direction, across, down, open: openSides(corners, sceneRect) };
   const source = JSON.stringify([tile, texture.baseTexture.uid, texture.frame]);
   if ( relief.source === source ) return;
   clearHeights(relief);
@@ -269,11 +271,16 @@ function makeHeights(mesh, relief, { shape, slope, direction }, corners) {
   // The see-through parts of the picture tell where its outline is.
   const scale = Math.min(1, MOST_CELLS / (Math.max(texture.width, texture.height) * texture.resolution));
   const { width: cols, height: rows, minX, minY, maxX, maxY, data } = foundry.canvas.TextureLoader.getTextureAlphaData(texture, scale);
-  const solid = new Uint8Array(cols * rows);
+  const alpha = new Uint8Array(cols * rows);
   for ( let y = minY, i = 0; y < maxY; y++ ) {
-    for ( let x = minX; x < maxX; x++, i++ ) solid[(y * cols) + x] = data[i] >> 7;
+    for ( let x = minX; x < maxX; x++, i++ ) alpha[(y * cols) + x] = data[i];
   }
-  relief.heights = numbersTexture(tileRise(solid, cols, rows, tile), cols, rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR);
+  if ( shape === "block" ) {
+    const { sheet, ...block } = blockHeights(alpha, cols, rows, tile);
+    relief.heights = numbersTexture(sheet, block.cols, block.rows, PIXI.FORMATS.RGBA, PIXI.SCALE_MODES.LINEAR);
+    relief.block = block;
+  }
+  else relief.heights = numbersTexture(tileRise(alpha.map(value => value >> 7), cols, rows, tile), cols, rows, PIXI.FORMATS.RED, PIXI.SCALE_MODES.LINEAR);
   relief.source = source;
 }
 

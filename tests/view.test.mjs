@@ -46,6 +46,16 @@ test("heights from the sheet are measured from the piece's foot", () => {
   assert.deepEqual(map.reliefSides, [1.6, 0.64], "320 cells lie along the 200 pixels of its top side, and 0.64 in a 50th of a square");
 });
 
+test("a block stands on its base, and one that is no higher than that is a level picture", () => {
+  const block = { cols: 256, rows: 128, cells: 128, place: [0.1, 0.2, 0.5, 0, 0, 0.6] };
+  const { sheet, sides, low, high, foot } = standingPiece({ shape: "block", height: 12, base: 3 }, block);
+  assert.deepEqual([sheet, sides[0], low, high, foot], [block.place, 128, 3, 12, 3]);
+  for ( const [height, base] of [[-10, 0], [3, 3], [2, 5]] ) {
+    const { low, high, foot } = standingPiece({ shape: "block", height, base }, block);
+    assert.deepEqual([low, high, foot], [height, height, height]);
+  }
+});
+
 test("the map around a standing picture is measured as the map itself is, and has to be a foot higher to hide it", () => {
   const corners = [1000, 500, 1200, 500, 1200, 700, 1000, 700], field = { low: -40, high: 60, cols: 640, rows: 480, cells: 32 }, sheet = [0.2, 0.1, 0.5, 0, 0, 0.5];
   const map = shaderValues(followingPiece(field, sheet), corners, view);
@@ -57,6 +67,16 @@ test("the map around a standing picture is measured as the map itself is, and ha
     const { groundRange, reliefRange } = shaderValues(standing("level", height), corners, view);
     assert.ok(groundRange[1] < reliefRange[0], "without a map around it nothing is high enough");
   }
+});
+
+test("light comes from the top left of the screen, however a tile is turned or mirrored", () => {
+  const sun = corners => shaderValues(standing("level", 5), corners, view).reliefSun;
+  const same = (actual, expected) => actual.forEach((value, i) => near(value, expected[i], 1e-9));
+  const s = Math.SQRT1_2;
+  same(sun([0, 0, 400, 0, 400, 100, 0, 100]), [s, s]);
+  same(sun([400, 0, 0, 0, 0, 100, 400, 100]), [-s, s]);
+  same(sun([100, 0, 100, 400, 0, 400, 0, 0]), [s, -s]);
+  same(sun([50, 0, 100, 50, 50, 100, 0, 50]), [1, 0]);
 });
 
 test("a backdrop is only drawn within the map, however far away it is", () => {

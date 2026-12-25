@@ -11,12 +11,13 @@
       "auto": "Automatic",
       "flat": "Flat",
       "level": "Level",
+      "block": "Block",
       "rooted": "Rooted",
       "leaning": "Leaning",
       "stairs": "Stairs"
     },
     "Tile": {
-      "Shape": { "Label": "Shape", "Hint": "Automatic: a tile on the floor follows the raised and lowered parts of the map, and an overhead tile stays flat. Flat: it never moves. Level: all of it is at one height, like a roof or a hanging chain. Rooted: its outline stays on the ground and it rises to its middle, like a rock. Leaning: one end is on the ground and it rises to the other end." },
+      "Shape": { "Label": "Shape", "Hint": "Automatic: a tile on the floor follows the raised and lowered parts of the map, and an overhead tile stays flat. Flat: it never moves. Level: all of it is at one height, like a roof or a hanging chain. Block: its top is at one height and its sides go straight down to the ground, like a statue or a crate. Rooted: its outline stays on the ground and it rises to its middle, like a rock. Leaning: one end is on the ground and it rises to the other end." },
       "Height": { "Label": "Height", "Hint": "How high its highest part is above the floor. A negative height sinks it below the floor." },
       "Base": { "Label": "Stands at", "Hint": "The height of the ground it stands on, if that isn't the floor." },
       "Slope": { "Label": "Slope", "Hint": "How far in from its outline it reaches its full height. Leave empty to rise all the way to the middle." },
