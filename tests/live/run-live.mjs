@@ -939,9 +939,21 @@ try {
     }
     const [[top, side], [topNext, sideNext]] = facing;
     check("the top of a wall has the light of both rooms, and its side that of the room it faces", (Math.min(top, topNext) > 200) && (sideNext < 0.7 * side), JSON.stringify(facing));
+    // Two walls at a sharp angle, with the lamp behind the one that goes down. Close to the corner, the floor in front of either
+    // is past the other or right behind it. Neither gets any light from there.
+    const sharp = [[[3.15, 3.15], [5.97, 3.15], [11.85, 6.09], [11.85, 11.85], [3.15, 11.85]], [[6.63, 3.15], [16.85, 3.15], [16.85, 11.85], [12.15, 11.85], [12.15, 5.91]]];
+    await show(await night([5, 8], { tokens: [], walls: [...WALLS.slice(0, 4), [6, 3, 12, 6], [12, 6, 12, 12]], plan: { areas: [{ name: "Walls", height: 30, outline: [ring, ...sharp] }] } }));
+    await look([16, 4.5, 22], { save: "9 walls, a sharp corner" });
+    const corner = await page.evaluate(() => [
+      [6.7, 6.8, 7, 7.5, 9, 11].map(x => [x, 3.13]), [0.75, 0.85, 1, 1.5, 3, 5].map(far => [6.06 + (0.894 * far), 2.88 + (0.447 * far)])
+    ].map(spots => spots.map(([x, y]) => Math.max(...gspxTest.pixel(x, y, 15)))));
+    check("a side has none of the light behind it or past the next wall, right into a sharp corner", Math.max(...corner.flat()) < 80, JSON.stringify(corner));
     // Where the wall between the rooms meets the one at the top: no bites out of the part beside the room.
     await show(await night([7, 5]));
     await see();
+    await look([16, 7.5, 20], { save: "9 walls, the side that faces an unseen room" });
+    const turned = await page.evaluate(() => [[12, 6, 30], [12.13, 6, 15]].map(spot => Math.max(...gspxTest.pixel(...spot))));
+    check("a side that faces a room out of sight isn't lit", (turned[0] > 150) && (turned[1] < 0.5 * turned[0]), turned.join());
     await look([9, 5, 12], { save: "9 walls, where they meet" });
     const joint = await page.evaluate(() => [11, 11.4, 11.8, 12].flatMap(x => [2.92, 3, 3.08].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
     check("the tops are whole up to where walls meet", Math.min(...joint) > 150, joint.join());
@@ -952,6 +964,18 @@ try {
     await look(WHOLE, { save: "9 walls, where the seen part ends" });
     const [lit, hidden] = await page.evaluate(() => [[4, 4.6], [5.6, 6.2, 6.8, 7.4]].map(along => along.flatMap(x => [2.89, 2.95, 3, 3.05, 3.11].map(y => Math.max(...gspxTest.pixel(x, y, 30))))));
     check("the seen part of a top ends straight across the wall, not in a point", (Math.min(...lit) > 150) && (Math.max(...hidden) < 110), JSON.stringify({ lit, hidden }));
+
+    // Beside the room is the wall of a passage. Up to 5 down both of them are one thick wall, of which the token sees all of the
+    // top. From there on the wall of the passage is a thin one of its own, which it can't see.
+    await show(await makeScene("Walls that part", PICTURES.rooms, {
+      ...setup, walls: [...WALLS, [2.7, 4, 3, 4], [2.7, 4, 2.7, 5], [2.7, 5, 2.7, 8]], scene: { tokenVision: true },
+      plan: { areas: [...setup.plan.areas, { name: "Passage", height: 30, box: [[2.55, 4, 0.6, 1], [2.6, 5, 0.2, 3]] }] }
+    }));
+    await see();
+    await look([4, 5, 8], { save: "9 walls, a thick one that parts" });
+    const down = await page.evaluate(() => Array.from({ length: 41 }, (_, i) => Math.max(...gspxTest.pixel(2.7, 4.8 + (i * 0.01), 30))));
+    const between = down.filter(value => (value > 0.1 * down[0]) && (value < 0.9 * down[0])).length;
+    check("the seen part of a top ends softly where another wall goes on", (down[0] > 150) && (down.at(-1) < 60) && (between > 3), down.join());
 
     // A thin wall that meets a thick block, a pillar with walls around it, and one so close to the wall between the rooms that it
     // leans over it.

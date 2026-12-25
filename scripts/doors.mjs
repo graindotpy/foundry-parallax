@@ -19,16 +19,15 @@ const PAST_DOOR = 0.2;
  * From where to where a door stands. Without raised walls beside it that is no height at all, and it lies on the floor.
  * @param {WallDocument} document
  * @param {{floor: number, wall: number}} beside    From besideDoor in heights.mjs
- * @param {number|null} set                         The height that the scene gives to all doors, if it does
+ * @param {number|null} set                         The height that the scene gives to all doors, from the floor of each, if it does
  * @returns {{foot: number, top: number, shut: number}|null}    With its top while it is shut. Null when Foundry can draw it.
  */
 export function doorHeights({ door }, { floor, wall }, set) {
   if ( set === 0 ) return null;
-  const byWalls = wall ? floor + (SHARE * (wall - floor)) : floor;
-  // Until it opens, a secret door is as high as the walls whatever is set: a gap in them would give it away.
-  const secret = door === CONST.WALL_DOOR_TYPES.SECRET;
-  const top = secret ? byWalls : Math.max(floor, set ?? byWalls);
-  return (floor || top) ? { foot: floor, top, shut: (secret && wall) || top } : null;
+  const top = floor + (set ?? (wall ? SHARE * (wall - floor) : 0));
+  // Until it opens, a secret door is as high as the walls whatever is set: a gap in them, or a door in flat ones, would give it away.
+  const shut = (door === CONST.WALL_DOOR_TYPES.SECRET) ? wall || floor : top;
+  return (floor || top || shut) ? { foot: floor, top, shut } : null;
 }
 
 /** How far a door that goes up or down is on its way, from 0 (closed) to 1 (open). */

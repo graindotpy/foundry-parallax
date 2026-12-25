@@ -140,7 +140,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `tiles` | How tiles stand up. |
 | `origin` | Where the areas' positions are measured from, if not the scene's corner. For a map that is a tile: the tile's corner, such as `[4, 2]`. |
 | `backdrop` | The height of the scene's background when the map is a tile over it, such as `-200` for a storm far below. |
-| `doors` | How high the doors stand that have a picture in their wall settings, or `0` to keep them flat. If left out, each goes by the raised walls at both its ends: four fifths of the height of the lower one, and all of it for a secret door until it opens. Without those it lies on the floor. |
+| `doors` | How high the doors are that have a picture in their wall settings, from the floor under each of them, or `0` to keep them flat. If left out, each goes by the raised walls at both its ends: four fifths of the height of the lower one. Without those it lies on the floor. Until it opens, a secret door is always as high as the walls beside it. |
 | `picture`, `white`, `black` | The path of a picture in shades of grey, which is stretched over the map and gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
 | `size` | Its size in squares. Not needed to change a scene, but a plan with the wrong size is refused, so it can't end up on the wrong map. |
 | `scene`, `id`, `square`, `units`, `map` | The scene's name and id, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
@@ -267,7 +267,10 @@ outer one of its two outlines.
   both ends of a thick wall or a pillar. All pixels across a wall look at the same spots, so what is seen of its top ends
   straight across it.
   - A top is seen when one of the spots is. It is lit like the brighter side, and where both sides are about as bright, it
-    goes over from one into the other. Light only counts where it can be seen, so that a lamp next door doesn't show.
+    goes over from one into the other. Light only counts where it can be seen, so that a lamp next door doesn't show. Where
+    two walls meet, what goes by the one goes over into what goes by the other.
+  - A side is lit like the floor in front of it, and unlit where that can't be seen. In a corner that spot of floor could be
+    past the next wall, so there a side goes by the nearest floor that is still in the same room.
   - The colour of a lamp, or of a token's sight, goes by how bright the picture under it is, so it is worked out again for
     the wall's own paint. In some places Foundry also draws the picture itself anew: in the light of a lamp, for darkvision
     or when the lamp changes its luminosity, contrast and the like, and as a token sees it that has a colour of its own. A

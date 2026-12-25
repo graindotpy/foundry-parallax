@@ -17,18 +17,22 @@ test("a door is a little lower than the walls beside it, measured from its own f
   assert.deepEqual(doorHeights(door, beside(-10, 0), null), { foot: -10, top: -10, shut: -10 }, "in a pit");
 });
 
-test("a scene can give all doors one height, or keep them flat", () => {
+test("a scene can give all doors one height, each from its own floor, or keep them flat", () => {
   const door = { door: 1 };
   assert.deepEqual(doorHeights(door, beside(0, 0), 12), { foot: 0, top: 12, shut: 12 });
   assert.deepEqual(doorHeights(door, beside(0, 20), 12), { foot: 0, top: 12, shut: 12 });
-  assert.deepEqual(doorHeights(door, beside(15, 0), 12), { foot: 15, top: 15, shut: 15 }, "never below its floor");
+  assert.deepEqual(doorHeights(door, beside(15, 0), 12), { foot: 15, top: 27, shut: 27 }, "on a platform");
+  assert.deepEqual(doorHeights(door, beside(-10, 0), 8), { foot: -10, top: -2, shut: -2 }, "in a pit");
   assert.equal(doorHeights(door, beside(5, 20), 0), null);
 });
 
-test("a secret door is as high as the walls until it opens, whatever is set", () => {
+test("a secret door is as high as the walls until it opens, and then a door like the others", () => {
   const door = { door: 2 };
-  for ( const set of [null, 12] ) assert.deepEqual(doorHeights(door, beside(0, 20), set), { foot: 0, top: 16, shut: 20 });
-  assert.equal(doorHeights(door, beside(0, 0), 12), null, "between flat walls");
+  assert.deepEqual(doorHeights(door, beside(0, 20), null), { foot: 0, top: 16, shut: 20 });
+  assert.deepEqual(doorHeights(door, beside(0, 20), 12), { foot: 0, top: 12, shut: 20 });
+  assert.deepEqual(doorHeights(door, beside(0, 0), 12), { foot: 0, top: 12, shut: 0 }, "between flat walls");
+  assert.deepEqual(doorHeights(door, beside(5, 0), 12), { foot: 5, top: 17, shut: 5 }, "on a platform");
+  assert.equal(doorHeights(door, beside(0, 0), null), null);
   assert.equal(doorHeights(door, beside(0, 20), 0), null);
 });
 

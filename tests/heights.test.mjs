@@ -333,12 +333,12 @@ test("round a gentle bend a sheer side turns evenly", () => {
   }
 });
 
-/** What the sheet says about seeing a spot of a raised part: which wall that blocks sight it belongs to, if any. */
+/** What the sheet says about seeing a spot of a raised part: which wall that blocks sight it belongs to, if any, and which piece of it. */
 function wallAt({ sheet, wallTable, cols, cells }, x, y) {
-  const number = sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3], i = 4 * (number - 1);
+  const number = sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3], row = wallTable.length / 3;
   if ( number < 1 ) return number;
-  const [half, off] = wallTable.subarray((wallTable.length / 2) + i);
-  return { ends: [...wallTable.subarray(i, i + 4)], half, off };
+  const [ends, [half, off, from, to], corners] = [0, 1, 2].map(n => [...wallTable.subarray((n * row) + (4 * (number - 1)), (n * row) + (4 * number))]);
+  return { ends, half, off, from, to, corners: corners.map(angle => Math.round((angle * 180) / Math.PI)) };
 }
 
 test("a raised wall along one that blocks sight is known, with the line it goes by", () => {
@@ -380,6 +380,28 @@ test("a thick wall or a pillar with walls on both sides is known by its middle",
   assert.deepEqual([wallAt(along, 4.6, 5).half, wallAt(along, 5.4, 5).off], [0, 0], "one wall along the middle");
 });
 
+test("a thin wall isn't thick at a sharp corner", () => {
+  const [cos, sin] = [Math.cos(0.35), Math.sin(0.35)], [x, y] = [6 - (1.5 * cos), 1.5 * sin];
+  const upper = [[x + (0.1 * sin), 5 - y - (0.1 * cos)], [6 + (0.1 / sin), 5]], lower = [[6 - (0.1 / sin), 5], [x - (0.1 * sin), 5 - y + (0.1 * cos)]];
+  const outline = [...upper, [upper[0][0], 10 - upper[0][1]], [lower[1][0], 10 - lower[1][1]], ...lower];
+  const field = heightsOf([{ height: 20, outline }], 10, 10, { walls: [[x, 5 - y, 6, 5], [6, 5, x, 5 + y]] });
+  for ( const at of [0.1, 0.5, 0.9] ) assert.equal(wallAt(field, x + (at * 1.5 * cos), 5 - y + (at * 1.5 * sin)).half, 0, `${at} along`);
+});
+
+test("walls are cut where others end or cross, and know how wide the corner is on either side", () => {
+  const strip = [[2.9, 2.9, 5.2, 0.2], [5.9, 3, 0.2, 5]], walls = [[3, 3, 8, 3], [6, 3.02, 6, 8]];
+  const joined = heightsOf([{ height: 20, box: strip }], 10, 10, { walls }), piece = (x, y) => { const { ends, from, to, corners } = wallAt(joined, x, y); return [ends, from, to, corners]; };
+  // Across the map the left is up, and down the map it is on the right.
+  assert.deepEqual(piece(4, 3), [[3, 3, 8, 3], 0, 3, [0, 0, 0, 90]]);
+  assert.deepEqual(piece(7, 3), [[3, 3, 8, 3], 3, 5, [0, 0, 90, 0]]);
+  assert.deepEqual(piece(6, 6).slice(2), [wallAt(joined, 6, 6).to, [90, 0, 90, 0]]);
+  const crossed = heightsOf([{ height: 20, box: [[1, 4.9, 8, 0.2], [4.9, 1, 0.2, 8]] }], 10, 10, { walls: [[1, 5, 9, 5], [5, 1, 5, 9]] });
+  assert.deepEqual([[2, 5], [8, 5], [5, 2], [5, 8]].map(([x, y]) => { const { from, to } = wallAt(crossed, x, y); return [from, to]; }), [[0, 4], [4, 8], [0, 4], [4, 8]]);
+  for ( const [x, y] of [[2, 5], [5, 2]] ) assert.deepEqual(wallAt(crossed, x, y).corners, [0, 90, 0, 90]);
+  const bent = heightsOf([{ height: 20, box: [[0.9, 4.9, 8.2, 0.2]] }], 10, 10, { walls: [[1, 5, 5, 5], [5, 5, 9, 5.05]] });
+  assert.deepEqual(wallAt(bent, 2, 5).corners, [0, 0, 0, 0], "it goes straight on");
+});
+
 test("a thin wall is whole up to the platform that it meets, and no part of a platform is a wall", () => {
   const long = heightsOf([{ height: 20, box: [4.9, 0, 0.2, 10] }], 10, 10, { walls: [[5, 0, 5, 5]] });
   for ( const y of [2, 4.4, 4.9] ) assert.deepEqual(wallAt(long, 5, y).ends, [5, 0, 5, 5], `${y} down, beside a stretch that nothing blocks sight along`);
@@ -411,6 +433,19 @@ test("what lies on top of a raised wall is no wall, and walls go by the place of
   const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
   assert.deepEqual(wallAt(field, 5, 2).ends, [5, 1, 5, 7]);
   assert.equal(wallAt(field, 5, 4), 0);
+});
+
+test("what ends at a raised wall leaves it the number of its wall, up to its very edge", () => {
+  const wall = { height: 20, box: [4.9, 1, 0.2, 8] }, walls = [[5, 1, 5, 9]], alone = heightsOf([wall], 10, 10, { walls });
+  const later = { "a platform": { height: 2 }, "bare floor": { height: 0 }, "a pit": { height: -20 }, "stairs": { shape: "stairs", height: 5, steps: 4 }, "a pillar as high": { height: 20 } };
+  for ( const [what, area] of Object.entries(later) ) {
+    const field = heightsOf([wall, { ...area, box: [5.1, 2, 3, 5] }], 10, 10, { walls });
+    // The cell nearest to a spot on the wall can be past its edge. That is the wall's too, unless something as high stands there.
+    for ( let x = 4.901; x < ((area.height === 20) ? 5.09 : 5.1); x += 0.011 ) assert.deepEqual(wallAt(field, x, 4), wallAt(alone, x, 4), `beside ${what} at ${x}`);
+    assert.ok(wallAt(field, 5.2, 4) < 1, `${what} itself`);
+  }
+  const post = heightsOf([{ height: 3, box: [4.9, 1, 0.2, 8] }, { height: 20, box: [5.1, 2, 3, 5] }], 10, 10, { walls });
+  assert.ok(wallAt(post, 5.101, 4) < 1, "but the side of something higher belongs to that");
 });
 
 test("what stands close to a wall that blocks sight goes by the ground under it, less so further off", () => {

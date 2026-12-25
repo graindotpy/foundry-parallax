@@ -31,7 +31,7 @@ A drawing always lies flat on top of the map, so take away any shape that you ha
 
 ### Walls and stairs
 
-Raised walls give a dungeon the most depth: they stand up around the rooms, and you see their stone sides as you move past. For a map from Dungeondraft, Claude takes their outlines straight from its file, so a corner that is cut off or round on the map stands up that way too. Where a wall that blocks sight runs along a raised wall, players see its top next to all the floor that they can see, and it is lit like that floor. They still can't see what is behind it, and nothing changes in what their tokens can see. This works for walls and for pillars up to about two squares thick. A bigger block with sight walls along its edges leans for everybody, but its sides stay hidden from players. Pillars and other things that stand close to a wall are seen whole too, also where they lean over it.
+Raised walls give a dungeon the most depth: they stand up around the rooms, and you see their stone sides as you move past. For a map from Dungeondraft, Claude takes their outlines straight from its file, so a corner that is cut off or round on the map stands up that way too. Where a wall that blocks sight runs along a raised wall, players see its top next to all the floor that they can see, and it is lit like that floor. Each side is lit by the room that it faces, so the outside of a building stays dark while the lamps burn inside. Players still can't see what is behind a wall, and nothing changes in what their tokens can see. This works for walls and for pillars up to about two squares thick. A bigger block with sight walls along its edges leans for everybody, but its sides stay hidden from players. Pillars and other things that stand close to a wall are seen whole too, also where they lean over it.
 
 Doors stand up with the walls when they have a picture of their own. In the door's wall settings, pick a picture and an animation: Foundry then draws the door and moves it when somebody opens it. Between raised walls the module makes that door nearly as tall as they are, closed, open and on its way, and players see it like the walls. It can swing open, slide into the wall, go up over the doorway or sink into the floor. You still click the icon on the floor. Until it opens, a secret door is exactly as tall as the walls, so that it doesn't give itself away.
 
@@ -52,7 +52,7 @@ If Claude gives you a plan as text instead, open the scene's settings, go to the
 - **Show parallax heights**, the mountain button among the Tiles tools on the left, draws the map flat and puts an outline with a name and a height over every raised part (orange) and lowered part (blue). Click it again to go back.
 - The **Parallax** tab in the scene's settings lists the raised and lowered areas. Change a height or remove an area, and the map behind the window shows it straight away. Save to keep it, or close the window to forget it.
 - The same tab has a height for the scene's backdrop, for a map that is a tile over something far below, and a height picture for terrain that is too intricate for outlines.
-- **Door height** on that tab sets one height for all doors with a picture. Leave it empty and each door goes by the walls beside it. Put in 0 to keep them all flat.
+- **Door height** on that tab sets one height for all doors with a picture, each measured from the floor it stands on. Leave it empty and each door goes by the walls beside it. Put in 0 to keep them all flat.
 
 ### Tiles
 
