@@ -34,11 +34,12 @@ pictures.
    `plan.json`. It lists the scene's tiles and where they are. The pictures need the file names that it mentions.
 2. **Write the areas and tiles** into the plan. If the map was drawn in Dungeondraft, take outlines from its file instead
    of tracing the picture. First list what is drawn at a spot, then ask for one of the list by its number, or for
-   everything of its kind:
+   everything of its kind. All the painted walls come as one area:
 
    ```
    node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12
    node tools/outlines.mjs "Crimson Hall.dungeondraft_map" 9,12,3 --all
+   node tools/outlines.mjs "Crimson Hall.dungeondraft_map" --walls
    ```
 3. **Preview it.** Take pictures with the raised part near the edge of the screen, where it leans most. The page that is
    made along the way shows the whole effect and holds everything it needs, so it can be sent to someone to approve. With
@@ -83,11 +84,12 @@ pictures.
   the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
   toothed rim or a row of studs outside it: they stay on the ground as the foot. If a side comes out in the wrong colour,
   such as that of the windows in a rim, move the outline a tenth of a square.
-- **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Leave
-  doors, and the wall right around them, on the ground. Where a raised part runs along a wall that blocks sight, and is
-  nowhere thicker than a square from it, it counts as a wall: players see it, and light falls on it, as on the floor
-  right beside it. A stretch without such a wall is drawn like any raised part. A bigger raised thing with such a wall
-  along its edge shows its sides only to a Gamemaster.
+- **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Its outline
+  has to turn every corner like the paint, which Dungeondraft mostly cuts off, so take it from the map's file (`--walls`,
+  see [Outline tool](#outline-tool)). Leave doors, and the wall right around them, on the ground. Where a raised part runs
+  along a wall that blocks sight, and is nowhere thicker than a square from it, it counts as a wall: players see it, and
+  light falls on it, as on the floor right beside it. A stretch without such a wall is drawn like any raised part. A
+  bigger raised thing with such a wall along its edge shows its sides only to a Gamemaster.
 - **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
   floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
   them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.
@@ -180,18 +182,28 @@ everything leans as it does in the whole of it: `24,15,26,16.4,14.6,5` is the 5 
 
 ## Outline tool
 
-`node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]`
+```
+node tools/outlines.mjs map.dungeondraft_map across,down[,number]... [--all] [--grow n] [--size n] [--level name]
+node tools/outlines.mjs map.dungeondraft_map --walls [--doors=apart|raised] [--grow n] [--size n] [--level name]
+```
 
 It lists the closed walls and patterns around a spot in a Dungeondraft map and the objects next to it, starting with what
 lies on top. With a number from that list, it prints that one as an area for a plan: a wall or a pattern with its outline,
 an object as a circle, or as a square if it is a square pillar. It knows the size of some common pillars. For anything
 else the size has to come from the picture. Positions match a picture of the whole map.
 
+With `--walls` it prints one area with everything that is painted as a wall, to a hundredth of a square. Corners are cut
+off, pointed or round as they are on the map. Walls that touch or cross are one outline, with holes for the rooms, and a
+gap that is too narrow to draw is closed. Windows stay in the wall, but it is left open for doors and their posts. The
+tool lists those doors: which picture, where, and how wide. It lists the walls that go back to their start too, because
+one can be a solid block: give that an area of its own, after the walls, with the outer one of its two outlines.
+
 | | |
 | --- | --- |
 | `--all` | Every object of that kind on the level in one area, each at its own size. |
-| `--size n` | The radius of an object in squares, read off the picture. With `--all` the others follow from how much larger or smaller they are drawn. |
-| `--grow n` | Move the outline this many squares outwards, or inwards with `--grow=-0.1`. A wall or a pattern is given by the middle of the line drawn along it, so this takes it to the line's outer edge. |
+| `--doors` | With `--walls`: `apart` if the picture has no doors in it. The wall then goes on under a door's posts, right up to the opening. With `raised` it isn't left open for doors at all. |
+| `--size n` | The radius of an object in squares, read off the picture. With `--all` the others follow from how much larger or smaller they are drawn. With `--walls`: how wide a wall is painted that the tool doesn't know. |
+| `--grow n` | Move the outline this many squares outwards, or inwards with `--grow=-0.1`. A wall or a pattern is given by the middle of the line drawn along it, so this takes it to the line's outer edge. With `--walls` the outline is at that edge already. |
 | `--level name` | Another level than the first one. |
 
 ## How it works

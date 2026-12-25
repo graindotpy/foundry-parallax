@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { areaFor, growRing, outlinesAt } from "../tools/outlines.mjs";
+import { areaFor, growRing, outlinesAt, wallsArea } from "../tools/outlines.mjs";
+import { areaOf, closeGaps, joinRings } from "../tools/outlines/join.mjs";
 
 const pattern = (points, more) => ({ position: "Vector2( 0, 0 )", shape_rotation: 0, scale: "Vector2( 1, 1 )", layer: -100,
   points: `PoolVector2Array( ${points.flat().join(", ")} )`, color: "ff1f2c32", texture: "res://packs/a/textures/Stone.png", ...more });
@@ -81,4 +82,106 @@ test("all the objects of a kind fit in one area, each with its own place, size a
 test("what comes out can be grown at once", () => {
   near(areaFor(level, outlinesAt(level, 11, 1.5)[0], { grow: -0.1 }).outline, [[10.1, 0.1], [11.9, 0.1], [11.9, 1.9], [10.1, 1.9]]);
   near(areaFor(level, outlinesAt(level, 7, 1)[0], { all: true, grow: 0.05 }).circle.map(([, , radius]) => radius), [0.551, 0.426]);
+});
+
+/* Painted walls. Without a size of its own, a wall in these tests is 0.2 squares wide. */
+
+const wall = (points, more) => ({ points: `PoolVector2Array( ${points.flat().map(value => 256 * value).join(", ")} )`,
+  texture: "res://packs/a/textures/walls/Old_Wall.png", loop: false, joint: 1, portals: [], ...more });
+const portal = (name, x, y, radius, more) => ({ position: `Vector2( ${256 * x}, ${256 * y} )`, direction: "Vector2( 1, 0 )", radius: 256 * radius,
+  texture: `res://textures/portals/${name}.png`, ...more });
+const painted = (walls, options) => wallsArea({ walls }, { across: 20, down: 20, size: 0.2, ...options });
+const outlineOf = (walls, options) => painted(walls, options).area.outline;
+const room = [[1, 1], [5, 1], [5, 4], [1, 4]];
+
+test("a painted wall ends flat at the end of its line, and its corners are cut off, pointed or round as the file says", () => {
+  const corner = [[1, 3], [1, 1], [3, 1]], rest = [[3, 0.9], [3, 1.1], [1.1, 1.1], [1.1, 3], [0.9, 3]];
+  near(outlineOf([wall(corner)]), [[[0.9, 1], [1, 0.9], ...rest]]);
+  near(outlineOf([wall(corner, { joint: 0 })]), [[[0.9, 0.9], ...rest]]);
+  near(outlineOf([wall(corner, { joint: 2 })]), [[[0.9, 1], [0.908, 0.962], [0.929, 0.929], [0.962, 0.908], [1, 0.9], ...rest]]);
+});
+
+test("a very sharp bend is cut off even in a wall with pointed corners", () => {
+  const reach = joint => Math.max(...outlineOf([wall([[1, 1], [3, 1], [1, 2]], { joint })])[0].map(([x]) => x));
+  assert.equal(reach(0), reach(1));
+  assert.ok(reach(0) < 3.1);
+});
+
+test("a wall that goes back to its start has a hole for what is inside, and is listed in case it is a block", () => {
+  const { area, notes } = painted([wall(room, { loop: true })]), [around, inside] = area.outline;
+  assert.deepEqual([area.name, area.height, area.outline.length], ["Walls", 0, 2]);
+  near(around, [[0.9, 1], [1, 0.9], [5, 0.9], [5.1, 1], [5.1, 4], [5, 4.1], [1, 4.1], [0.9, 4]]);
+  near(inside, [[1.1, 1.1], [1.1, 3.9], [4.9, 3.9], [4.9, 1.1]]);
+  assert.match(notes.at(-1), /^Closed walls.*: 3,2\.5\./);
+});
+
+test("walls that cross or meet become one outline", () => {
+  const across = wall([[1, 3], [5, 3]]), rest = [[5, 2.9], [5, 3.1], [3.1, 3.1], [3.1, 5], [2.9, 5], [2.9, 3.1], [1, 3.1]];
+  near(outlineOf([across, wall([[3, 1], [3, 5]])]), [[[1, 2.9], [2.9, 2.9], [2.9, 1], [3.1, 1], [3.1, 2.9], ...rest]]);
+  near(outlineOf([across, wall([[3, 3], [3, 5]])]), [[[1, 2.9], ...rest]]);
+});
+
+test("a gap that is too narrow to draw is closed, a wider one stays", () => {
+  near(outlineOf([wall([[1, 1], [3, 1]]), wall([[1, 1.25], [3, 1.25]])]), [[[1, 0.9], [3, 0.9], [3, 1.35], [1, 1.35]]]);
+  assert.equal(outlineOf([wall([[1, 1], [3, 1]]), wall([[1, 1.3], [3, 1.3]])]).length, 2);
+  // Two walls that end at the same spot leave a wedge open on the outside of the bend.
+  near(outlineOf([wall([[1, 1], [3, 1]]), wall([[3, 1], [5, 2]])]),
+    [[[1, 0.9], [3, 0.9], [3.045, 0.911], [5.045, 1.911], [4.955, 2.089], [2.976, 1.1], [1, 1.1]]]);
+});
+
+test("walls are left open for doors, but not for windows", () => {
+  const line = [[1, 1], [9, 1]], whole = [[1, 0.9], [9, 0.9], [9, 1.1], [1, 1.1]], door = wall(line, { portals: [portal("door_1", 5, 1, 1)] });
+  const { area, notes } = painted([door]);
+  near(area.outline, [[[1, 0.9], [4, 0.9], [4, 1.1], [1, 1.1]], [[6, 0.9], [9, 0.9], [9, 1.1], [6, 1.1]]]);
+  assert.equal(notes[0], "Left open for doors: door_1 at 5,1, 2 squares wide.");
+  near(outlineOf([door], { doors: "raised" }), [whole]);
+  near(outlineOf([wall(line, { portals: [portal("window_1", 5, 1, 1)] })]), [whole]);
+  near(outlineOf([wall(line, { portals: [portal("door_1", 2.03, 1, 1)] })]), [[[3.03, 0.9], [9, 0.9], [9, 1.1], [3.03, 1.1]]]);
+});
+
+test("a room with a door in its wall has no hole", () => {
+  const [ring, ...others] = outlineOf([wall(room, { loop: true, portals: [portal("door_1", 3, 1, 1)] })]);
+  assert.equal(others.length, 0);
+  near(ring, [[0.9, 1], [1, 0.9], [2, 0.9], [2, 1.1], [1.1, 1.1], [1.1, 3.9], [4.9, 3.9], [4.9, 1.1], [4, 1.1], [4, 0.9], [5, 0.9], [5.1, 1],
+    [5.1, 4], [5, 4.1], [1, 4.1], [0.9, 4]]);
+});
+
+test("a door's posts stay on the ground too, unless the doors are pictures of their own", () => {
+  const doors = [wall([[1, 1], [1, 3]]), wall([[1, 3], [3, 3]], { portals: [portal("door_18", 2, 3, 0.988)] })];
+  near(outlineOf(doors, { doors: "apart" }), [[[0.9, 1], [1.1, 1], [1.1, 3], [0.9, 3]]]);
+  near(outlineOf(doors), [[[0.9, 1], [1.1, 1], [1.1, 2.846], [0.996, 2.846], [0.996, 3], [0.9, 3]]]);
+});
+
+test("a window with a thin pane is thin there, unless the map is too large to draw that", () => {
+  const window = wall([[1, 1], [9, 1]], { portals: [portal("churchwindow_red", 5, 1, 0.5)] });
+  near(outlineOf([window]), [[[1, 0.9], [4.61, 0.9], [4.61, 0.946], [5.39, 0.946], [5.39, 0.9], [9, 0.9], [9, 1.1], [5.39, 1.1], [5.39, 1.059],
+    [4.61, 1.059], [4.61, 1.1], [1, 1.1]]]);
+  near(outlineOf([window], { across: 100, down: 100 }), [[[1, 0.9], [9, 0.9], [9, 1.1], [1, 1.1]]]);
+});
+
+test("the tool knows how wide some walls are painted, and says so if it doesn't", () => {
+  const line = [[1, 1], [9, 1]], { area, notes } = painted([wall(line, { texture: "res://a/Weathered_Stone_Wall.png" })], { size: undefined });
+  near(area.outline, [[[1, 0.895], [9, 0.895], [9, 1.101], [1, 1.101]]]);
+  assert.deepEqual(notes, []);
+  const other = painted([wall(line)], { size: undefined });
+  near(other.area.outline, [[[1, 0.875], [9, 0.875], [9, 1.125], [1, 1.125]]]);
+  assert.match(other.notes[0], /^Not known, so taken to be 0\.25 squares wide: Old_Wall\..*--size/);
+  assert.deepEqual(outlineOf([wall(line, { texture: "res://a/shadow.png" })]), []);
+});
+
+test("grown walls get thicker on both sides", () => {
+  const [around, inside] = outlineOf([wall(room, { loop: true })], { grow: 0.1 }), least = ring => Math.min(...ring.map(([x]) => x));
+  near([least(around), least(inside)], [0.8, 1.2]);
+  near(inside, [[1.2, 1.2], [1.2, 3.8], [4.8, 3.8], [4.8, 1.2]]);
+});
+
+test("outlines are joined exactly, however they touch", () => {
+  const box = (x, y, wide, high) => [[x, y], [x + wide, y], [x + wide, y + high], [x, y + high]];
+  assert.deepEqual(joinRings([box(0, 0, 2, 2), box(0, 0, 2, 2)]), [box(0, 0, 2, 2)]);
+  assert.deepEqual(joinRings([box(0, 0, 1, 1), box(1, 0, 1, 1)]).map(areaOf), [2]);
+  assert.deepEqual(joinRings([box(0, 0, 1, 1), box(1, 1, 1, 1)]).map(areaOf), [1, 1]);
+  assert.deepEqual(joinRings([box(0, 0, 3, 3)], [box(1, 1, 1, 1)]), [box(0, 0, 3, 3), [[1, 1], [1, 2], [2, 2], [2, 1]]]);
+  assert.deepEqual(joinRings([box(0, 0, 3, 3)], [box(1, -1, 1, 5)]), [box(0, 0, 1, 3), box(2, 0, 1, 3)]);
+  assert.deepEqual(joinRings([box(0, 0, 1, 1)], [box(-1, -1, 3, 3)]), []);
+  assert.deepEqual(closeGaps([box(0, 0, 1, 1), box(1.05, 0, 1, 1)], 0.1).map(ring => areaOf(ring).toFixed(3)), ["2.050"]);
 });
