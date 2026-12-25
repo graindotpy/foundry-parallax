@@ -59,6 +59,25 @@ function read(scene) {
   return readPlan(scene, mapOf(scene));
 }
 
+/** Save the changes to a scene and its tiles: all of them, or none if Foundry or another module doesn't let one through. */
+async function save(scene, flags, tiles) {
+  const back = tiles.map(({ _id, flags }) => {
+    const saved = scene.tiles.get(_id)._source.flags[MOD] ?? {};
+    return { _id, flags: { [MOD]: Object.fromEntries(Object.keys(flags[MOD]).map(key => [key, saved[key] ?? null])) } };
+  });
+  let done = [];
+  try {
+    if ( tiles.length ) done = await scene.updateEmbeddedDocuments("Tile", tiles);
+    const all = (done.length === tiles.length) && (!Object.keys(flags).length || await scene.update({ flags: { [MOD]: flags } }));
+    if ( !all ) throw new Error(game.i18n.localize("GSPX.Problem.Stopped"));
+  }
+  catch ( error ) {
+    const changed = back.filter(({ _id }) => done.some(tile => tile.id === _id) && scene.tiles.has(_id));
+    if ( changed.length ) await scene.updateEmbeddedDocuments("Tile", changed);
+    throw new Error(game.i18n.format("GSPX.Problem.NotSaved", { scene: scene.name, reason: error.message }), { cause: error });
+  }
+}
+
 /**
  * Change a scene to follow a plan. Everything is checked first, and nothing is saved if anything is wrong.
  * @param {Scene|string} scene    A scene, or its id or name. It does not have to be on screen.
@@ -68,7 +87,7 @@ function read(scene) {
  * @param {boolean} [options.dryRun=false]     Only check and report, without saving
  * @returns {Promise<{scene: string, saved: boolean, added: string[], changed: string[], removed: string[],
  *   tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to go back to
- * @throws {Error} With everything that is wrong with the plan
+ * @throws {Error} With everything that is wrong with the plan, or why it couldn't be saved
  */
 async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
   scene = findScene(scene);
@@ -81,10 +100,7 @@ async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
     throw new Error([game.i18n.format("GSPX.Problem.Refused", { scene: scene.name }), ...problems].join("\n"), { cause: error });
   }
   const { flags, tiles, report } = change;
-  if ( !dryRun ) {
-    if ( Object.keys(flags).length ) await scene.update({ flags: { [MOD]: flags } });
-    if ( tiles.length ) await scene.updateEmbeddedDocuments("Tile", tiles);
-  }
+  if ( !dryRun ) await save(scene, flags, tiles);
   return { scene: scene.name, saved: !dryRun, ...report, warnings: report.warnings.map(inWords("Warning")), before };
 }
 

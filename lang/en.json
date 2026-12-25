@@ -50,6 +50,8 @@
     },
     "Problem": {
       "Refused": "The parallax plan for {scene} was not used, and nothing has changed:",
+      "NotSaved": "The parallax plan for {scene} could not be saved, and nothing has changed: {reason}",
+      "Stopped": "another module stopped the change.",
       "NoSuchScene": "There is no scene called {scene}.",
       "SameScene": "More than one scene is called {scene}. Use an id instead: {ids}.",
       "NotAPlan": "That isn't a plan. A plan is an object with a list of areas, a list of tiles, or both.",

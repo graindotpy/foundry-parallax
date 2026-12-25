@@ -626,6 +626,13 @@ try {
       seen.changed = api.read(scene).areas;
       await api.apply(scene, seen.applied.before, { replace: true });
       seen.undone = JSON.stringify(api.read(scene)) === JSON.stringify(seen.empty);
+      seen.stopped = {};
+      for ( const kind of ["Scene", "Tile"] ) {
+        const hook = Hooks.on(`preUpdate${kind}`, () => false);
+        const error = await api.apply(scene, plan).then(() => "none", e => e.message);
+        Hooks.off(`preUpdate${kind}`, hook);
+        seen.stopped[kind] = { error, unchanged: JSON.stringify(api.read(scene)) === JSON.stringify(seen.empty) };
+      }
       seen.missing = await api.apply("GSPX Nowhere", plan).catch(e => e.message);
       seen.help = await api.help();
       seen.onScreen = canvas.scene.id === id;
@@ -637,6 +644,8 @@ try {
     check("every mistake is named at once, and nothing is saved", ["9 x 9", "A: it needs a height", "A: it needs an outline", 'Pit: height can\'t be "deep"', "nope.png: there is no such tile"].every(w => got.mistake.includes(w)) && got.afterMistake, got.mistake);
     check("a plan can change one thing", (got.changed.length === 1) && (got.changed[0].height === -20) && (String(got.changed[0].box) === "4,4,3,3"), JSON.stringify(got.changed));
     check("the plan from before undoes it all", got.undone);
+    check("a plan that another module stops halfway changes nothing, and says why",
+      Object.values(got.stopped).every(({ error, unchanged }) => unchanged && /another module stopped/.test(error)), JSON.stringify(got.stopped));
     check("an unknown scene is named", /no scene called GSPX Nowhere/.test(got.missing), got.missing);
     check("help returns the README", /^# \[Grainserver\] Parallax/.test(got.help) && got.help.includes("## The plan"), `${got.help.length} characters`);
   });

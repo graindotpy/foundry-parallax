@@ -148,7 +148,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 A plan only has to hold what should change: `{ "areas": [{ "name": "Peak", "height": 90 }] }` changes that one height.
 Everything it doesn't mention stays as it is, unless it is used with `replace`. An area's new `outline`, `circle` or `box`
 takes the place of what it had. A plan is checked as a whole before anything is saved. If something is wrong with it, the
-error lists every problem and nothing changes.
+error lists every problem and nothing changes. Nothing changes either if a part of it can't be saved.
 
 ## API
 
