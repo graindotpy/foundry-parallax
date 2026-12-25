@@ -3,11 +3,11 @@
  * and the pictures.
  */
 import {
-  blockHeights, greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats
+  areaLabels, blockHeights, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats
 } from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, PAINT_FRAGMENTS, PAINT_VERTEX, VERTEX } from "../../scripts/shader.mjs";
-import { LEAN, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
+import { LEAN, cornersOf, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const TILE_CELLS = 512;
@@ -139,15 +139,6 @@ function findPictures() {
   }));
 }
 
-/** The corners of a tile, in squares: top left, top right, bottom right, bottom left. */
-function cornersOf([x, y, width, height], rotation = 0) {
-  const turn = (rotation * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
-  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([h, v]) => {
-    const dx = (h * width) / 2, dy = (v * height) / 2;
-    return [x + (width / 2) + (dx * cos) - (dy * sin), y + (height / 2) + (dx * sin) + (dy * cos)];
-  });
-}
-
 /** Get everything ready to draw, from the bottom up. */
 function makeLayers() {
   const images = findPictures();
@@ -236,6 +227,9 @@ function draw(program, layers) {
   drawLabels();
 }
 
+/** The names and heights of the areas, once they have been asked for. Finding a place for each takes too long for every frame. */
+let names = null;
+
 /** Draw the grid, which never moves, and the names and heights when they are asked for. */
 function drawLabels() {
   const pen = labels.getContext("2d"), square = map.width / view.across;
@@ -260,7 +254,7 @@ function drawLabels() {
   if ( every < 1 ) lines(every);
   pen.stroke();
 
-  const outline = (name, height, rings, spot, fill) => {
+  const outline = (height, rings, fill) => {
     pen.beginPath();
     for ( const ring of rings ) { line(...ring); pen.closePath(); }
     pen.strokeStyle = (height < 0) ? "#3aa0ff" : "#ff9d2e";
@@ -268,20 +262,20 @@ function drawLabels() {
     pen.lineWidth = Math.max(2, square / 24);
     pen.fill("evenodd");
     pen.stroke();
-    words.push([`${name}, ${height} ${plan.units}`, onScreen(...spot)]);
   };
+  const label = (name, height, x, y) => words.push([`${name}, ${height} ${plan.units}`, onScreen(x, y)]);
   const [ox, oy] = settings.origin;
-  for ( const [i, { name, height, parts }] of settings.areas.entries() ) {
-    const above = settings.areas.slice(i + 1).flatMap(area => area.parts);
-    for ( const part of parts ) {
-      const rings = part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), [x, y] = labelSpot(part, above);
-      outline(name, height, rings, [x + ox, y + oy], 0.2);
-    }
+  for ( const { shape, height, parts } of settings.areas ) {
+    // Steps can go on under each other, and their colours would add up until they hide the picture.
+    for ( const part of parts ) outline(height, part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), (shape === "stairs") ? 0 : 0.2);
   }
+  names ??= areaLabels(settings.areas);
+  for ( const { name, height, spot: [x, y] } of names ) label(name, height, x + ox, y + oy);
   for ( const tile of plan.tiles ) {
     const given = readTile(tile, tile.overhead), c = cornersOf(tile.at, tile.rotation);
     if ( !given || (given.shape === "auto") ) continue;
-    outline(tile.picture, given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2], 0);
+    outline(given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], 0);
+    label(tile.picture, given.height, (c[0] + c[2]) / 2, (c[1] + c[3]) / 2);
   }
 
   pen.font = `600 ${size}px system-ui, sans-serif`;

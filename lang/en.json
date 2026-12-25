@@ -3,7 +3,7 @@
     "Tab": "Parallax",
     "ShowHeights": "Show parallax heights",
     "Squares": "squares",
-    "PictureMissing": "The height picture {picture} could not be loaded, so the map is flat.",
+    "PictureMissing": "The height picture {picture} could not be loaded, so the map goes without it.",
     "WallTopsHidden": "This version of Foundry can't show players the tops of raised walls whole. The rest of the parallax works.",
     "Settings": {
       "Strength": { "Name": "Parallax strength", "Hint": "How far raised and lowered scenery leans on your screen, in percent. Turn it down if the movement bothers you or your computer struggles; 0 turns it off. Only changes what you see." }
@@ -48,10 +48,13 @@
     "White": { "Label": "White is at", "Hint": "The height of the white parts of the height picture." },
     "Black": { "Label": "Black is at", "Hint": "The height of the black parts." },
     "Warning": {
-      "TokenOnArea": "{token} stands on {area}. Tokens stay flat, so that floor will seem to slide under them."
+      "TokenOnArea": "{token} stands on {area}. Tokens stay flat, so that floor will seem to slide under them.",
+      "LowStairs": "{area}: the floor at the top of these stairs is at {top}, so with a height of {height} their steps slope the wrong way."
     },
     "Problem": {
       "Refused": "The parallax plan for {scene} was not used, and nothing has changed:",
+      "NotSaved": "The parallax plan for {scene} could not be saved, and nothing has changed: {reason}",
+      "Stopped": "another module stopped the change.",
       "NoSuchScene": "There is no scene called {scene}.",
       "SameScene": "More than one scene is called {scene}. Use an id instead: {ids}.",
       "NotAPlan": "That isn't a plan. A plan is an object with a list of areas, a list of tiles, or both.",
@@ -61,8 +64,10 @@
       "SameName": "{item}: two areas have this name.",
       "NoSuchArea": "{item}: there is no such area to remove. The map has {areas}.",
       "NoSuchTile": "{item}: there is no such tile. Use a tile's id or the file name of its picture: {tiles}.",
+      "SameTile": "{item}: the plan has this tile more than once, with different settings. Use ids to tell tiles with the same picture apart.",
       "Shape": "{item}: there is no shape called {shape}. It can be {shapes}.",
       "Number": "{item}: {key} can't be {value}.",
+      "Size": "{item}: size must be two numbers, squares across and squares down, not {value}.",
       "Origin": "{item}: origin must be two numbers, squares across and squares down, not {value}.",
       "NoHeight": "{item}: it needs a height.",
       "NotForShape": "{item}: {key} does nothing for the shape {shape}, only for {shapes}.",

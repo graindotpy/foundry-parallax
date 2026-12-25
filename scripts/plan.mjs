@@ -8,7 +8,7 @@
  *
  * There are no Foundry globals here, so it can be unit tested and used by the preview tool.
  */
-import { inRing, splitParts } from "./heights.mjs";
+import { inRing, labelSpot, splitParts } from "./heights.mjs";
 
 export const MOD = "grainserver-parallax";
 
@@ -214,9 +214,9 @@ export const mapPicture = scene => (mapLevel(scene) ?? scene).background?.src ??
 function elevations(scene) {
   const above = scene.grid.distance * 4, level = mapLevel(scene);
   if ( !level ) return { floor: 0, ceiling: scene.foregroundElevation || above };
-  const { bottom, top } = level.elevation;
-  const floor = isNumber(bottom) ? bottom : isNumber(top) ? Math.min(top, 0) : 0; // Both can be endless.
-  return { floor, ceiling: isNumber(top) ? top : floor + above };
+  const { bottom, top } = level.elevation; // Both can be endless. Without a bottom, this is where Foundry puts new things.
+  const floor = isNumber(bottom) ? bottom : isNumber(top) ? Math.min(top, 0) : 0;
+  return { floor, ceiling: isNumber(top) && (top > floor) ? top : floor + above };
 }
 
 /** How high a tile is above the floor of the map. */
@@ -348,7 +348,8 @@ function checkKeys(given, known, item, problem) {
  * @param {object} [options]
  * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
  * @returns {{flags: object, tiles: {_id: string, flags: object}[],
- *   report: {added: string[], changed: string[], removed: string[], tiles: string[], warnings: {key: string, data: object}[]}}}
+ *   report: {settings: string[], added: string[], changed: string[], removed: string[], tiles: string[],
+ *     warnings: {key: string, data: object}[]}}}    What to save, and what changes: the scene's own settings, areas and tiles
  * @throws {PlanError}
  */
 export function changePlan(scene, map, plan, { replace = false } = {}) {
@@ -362,7 +363,8 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   // The scene itself.
   const size = [round(map.width / scene.grid.size), round(map.height / scene.grid.size)];
   if ( plan.size && (String(plan.size) !== String(size)) ) {
-    problem("OtherMap", { width: size[0], height: size[1], planned: plan.size.join(" x ") });
+    if ( isPoint(plan.size) ) problem("OtherMap", { width: size[0], height: size[1], planned: plan.size.join(" x ") });
+    else problem("Size", { item: "plan", value: JSON.stringify(plan.size) });
   }
   const saved = scene.flags?.[MOD] ?? {};
   const flags = {};
@@ -381,7 +383,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   // The areas.
   const before = new Map(savedAreas(saved).map(area => [area.name, area]));
   const after = new Map(replace ? [] : before);
-  const report = { added: [], changed: [], removed: [], tiles: [], warnings: [] };
+  const report = { settings: Object.keys(flags), added: [], changed: [], removed: [], tiles: [], warnings: [] };
   const seen = new Set();
   for ( const given of plan.areas ?? [] ) {
     const name = given?.name;
@@ -401,7 +403,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     const area = { shape: "level", ...Object.fromEntries(kept), ...given };
     checkShape(given, area.shape, AREA_SHAPES, name, problem);
     if ( !AREA_SHAPES.includes(area.shape) ) continue;
-    if ( !isNumber(area.height) && !("height" in given) ) problem("NoHeight", { item: name });
+    if ( [undefined, null].includes(area.height) ) problem("NoHeight", { item: name });
     for ( const key of OUTLINES ) {
       if ( given[key] && !many(given[key], OUTLINE_TESTS[key]) ) problem(`Bad.${key}`, { item: name });
     }
@@ -427,6 +429,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   // The tiles.
   const tiles = Array.from(scene.tiles);
   const planned = new Map(tiles.map(tile => [tile, replace ? { shape: "auto" } : describeTile(tile)]));
+  const told = new Map();
   for ( const given of plan.tiles ?? [] ) {
     const wanted = given?.tile;
     const found = tiles.filter(tile => (tile._id === wanted) || [fileName(tile.texture.src), tile.texture.src].includes(wanted));
@@ -436,11 +439,13 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     }
     checkKeys(given, [...TILE_KEYS, ...TILE_NOTES], wanted, problem);
     const settings = Object.fromEntries(TILE_KEYS.slice(1).filter(key => given[key] !== undefined).map(key => [key, given[key]]));
+    if ( told.has(wanted) && (told.get(wanted) !== JSON.stringify(settings)) ) problem("SameTile", { item: wanted });
+    told.set(wanted, JSON.stringify(settings));
     for ( const tile of found ) {
       const next = { ...planned.get(tile), ...settings };
       planned.set(tile, next);
       checkShape(settings, next.shape, TILE_SHAPES, wanted, problem);
-      if ( STANDING_SHAPES.includes(next.shape) && !isNumber(next.height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
+      if ( STANDING_SHAPES.includes(next.shape) && [undefined, null].includes(next.height) ) problem("NoHeight", { item: wanted });
     }
   }
   if ( problems.length ) throw new PlanError(problems);
@@ -453,14 +458,22 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     report.tiles.push(fileName(tile.texture.src));
   }
 
-  // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   const shapes = areas.map(readArea);
+  const holds = (x, y) => area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1);
+  // The floor at the top of stairs that hold this spot. Without a base they stand on what is listed before them.
+  const topOf = (stairs, x, y) => round((stairs.base ?? shapes.slice(0, shapes.indexOf(stairs)).findLast(holds(x, y))?.height ?? 0) + (stairs.climb ?? 0));
+
+  // Tokens stay flat, so a floor that is more than a square up or down seems to slide about under their feet.
   for ( const token of scene.tokens ?? [] ) {
+    if ( mapLevel(scene) && (token.level !== mapLevel(scene).id) ) continue; // It stands on another floor.
     const x = ((token.x - map.x) / scene.grid.size) + (token.width / 2) - origin[0];
     const y = ((token.y - map.y) / scene.grid.size) + (token.height / 2) - origin[1];
-    const under = shapes.filter(area => area?.parts.some(rings => rings.filter(ring => inRing(ring, x, y)).length === 1)).at(-1);
-    const height = (under?.shape === "stairs") ? (under.base ?? 0) + (under.climb ?? 0) : under?.height;
+    const under = shapes.findLast(holds(x, y)), height = (under?.shape === "stairs") ? topOf(under, x, y) : under?.height;
     if ( Math.abs(height) > scene.grid.distance ) report.warnings.push({ key: "TokenOnArea", data: { token: token.name, area: under.name } });
+  }
+  for ( const stairs of shapes.filter(area => area?.shape === "stairs") ) {
+    const { name, height } = stairs, top = topOf(stairs, ...labelSpot(stairs.parts[0]));
+    if ( height < top ) report.warnings.push({ key: "LowStairs", data: { area: name, height, top } });
   }
 
   return { flags, tiles: updates, report };

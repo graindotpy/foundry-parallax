@@ -303,6 +303,14 @@ try {
     const { background, coloration, illumination } = canvas.effects;
     return [canvas.masks.vision, canvas.visibility, illumination, coloration, background.lighting].map(c => (c.filters ?? []).filter(f => f.uniforms.guideTexture).length).join();
   });
+  /** Put a wall on the scene on screen. Were the heights of the map worked out again for it? */
+  const reshapedBy = (c, more = {}) => page.evaluate(async ([c, more]) => {
+    const { sceneX, sceneY, size } = canvas.dimensions, { levelTextures, background } = canvas.primary;
+    const { uniforms } = (levelTextures?.find(m => m.name === `Level.${canvas.scene.firstLevel.index}.background`) ?? background).shader, before = uniforms.reliefHeights;
+    await canvas.scene.createEmbeddedDocuments("Wall", [{ c: c.map((value, i) => (i % 2 ? sceneY : sceneX) + (value * size)), ...more }]);
+    await new Promise(done => setTimeout(done, 700));
+    return uniforms.reliefHeights !== before;
+  }, [c, more]);
 
   phase = "getting ready";
   const activeBefore = await page.evaluate(async ([MOD, PLAYER]) => {
@@ -539,6 +547,8 @@ try {
     check("only the map's own picture has the module's shader", (flat.upstairs === "PrimaryBaseSamplerShader") && (flat.map === "ReliefShader"), JSON.stringify(flat));
     await go(null);
     await measure("and back on the map's level", WHOLE, { yellow, green, red, blue });
+    const reshaped = [await reshapedBy([18, 6, 18, 9], { levels: [upstairs] }), await reshapedBy([18, 6, 18, 9])];
+    check("a wall along a raised part only counts on the map's own level", reshaped.join() === "false,true", reshaped.join());
     const plan = await page.evaluate(([MOD, id]) => game.modules.get(MOD).api.read(id), [MOD, id]);
     check("its plan names the picture of the map", (plan.map === "areas.png") && (plan.tiles.map(t => t.overhead).join() === "false,true"), JSON.stringify([plan.map, plan.tiles]));
   });
@@ -659,13 +669,20 @@ try {
     check("a plan with a mistake is refused in plain words", /there is no setting called heigth/.test(notice) && ((await saved()) === "Pit -60,Hill 60,Ramp 20,Edge 60"), notice);
     await saveShot("6 scene settings, a mistake in a plan");
     await page.evaluate(() => ui.notifications.clear());
+    await change("Pit", -5); // This isn't saved, so the plan takes its place.
     await paste(JSON.stringify(AREAS));
     check("Paste plan puts the areas back", (await saved()) === "Pit -30,Hill 60,Ramp 20,Edge 60,Slab 30", await saved());
     const listed = await page.$$eval('.scene-config section[data-tab="parallax"] label', labels => labels.map(l => l.textContent.split(" ")[0]).join());
     check("and the open window shows them", /Slab/.test(listed), listed);
+    await measure("the pasted plan is what is on the map, with the window still open", WHOLE, AREA_MARKS, { save: "6 after pasting" });
+    await change("Pit", -5);
+    await paste(JSON.stringify(AREAS));
+    await measure("so it is when that plan was in use already", WHOLE, AREA_MARKS);
+    const depth = await page.locator(".scene-config").getByLabel(/^Pit/).inputValue();
+    check("and the window forgets the unsaved change too", depth === "-30", depth);
     await page.evaluate(() => canvas.scene.sheet.close());
     await page.waitForTimeout(300);
-    await measure("the pasted plan is what is on the map", WHOLE, AREA_MARKS, { save: "6 after pasting" });
+    await measure("closing the window keeps the pasted plan", WHOLE, AREA_MARKS);
   });
 
   await group("heights view", async () => {
@@ -675,8 +692,20 @@ try {
     await page.waitForSelector(button);
     await page.click(button);
     await page.waitForTimeout(500);
-    const words = await page.evaluate(() => { const list = []; const walk = o => { if ( typeof o.text === "string" ) list.push(o.text); o.children?.forEach(walk); }; walk(canvas.interface); return list; });
-    check("it names each area with its height", ["Slab\n30 ft", "Pit\n-30 ft", "Hill\n60 ft"].every(w => words.includes(w)), JSON.stringify(words.filter(w => w.includes("ft"))));
+    const names = () => page.evaluate(() => { const list = []; const walk = o => { if ( typeof o.text === "string" ) list.push(o.text); o.children?.forEach(walk); }; walk(canvas.interface); return list.filter(text => text.includes("ft")); });
+    const words = await names();
+    check("it names each area with its height", ["Slab\n30 ft", "Pit\n-30 ft", "Hill\n60 ft"].every(w => words.includes(w)), JSON.stringify(words));
+    await page.evaluate(() => canvas.scene.sheet.render({ force: true }));
+    await page.click('.scene-config nav [data-tab="parallax"]');
+    const field = page.locator(".scene-config").getByLabel(/^Slab/);
+    await field.fill("45");
+    await field.press("Tab");
+    await page.waitForTimeout(300);
+    const unsaved = await names();
+    await page.evaluate(() => canvas.scene.sheet.close());
+    await page.waitForTimeout(500);
+    const closed = await names();
+    check("it shows a height that isn't saved yet, until the window is closed", unsaved.includes("Slab\n45 ft") && closed.includes("Slab\n30 ft"), JSON.stringify([unsaved, closed]));
     await page.evaluate(MOD => game.modules.get(MOD).api.look(10, 7.5, 22), MOD);
     await page.waitForTimeout(300);
     await saveShot("7 heights view");
@@ -690,11 +719,39 @@ try {
     await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
     await page.waitForTimeout(300);
     check("the API switches it too, and the button follows", (on === "true") && ((await page.getAttribute(button, "aria-pressed")) === "false"), `${on}, then ${await page.getAttribute(button, "aria-pressed")}`);
+
+    // A quarter turn puts the top side of this tile on the right.
+    await show(await makeScene("Turned", PICTURES.floor, {
+      tiles: [{ src: PICTURES.spire, at: [8, 7, 4, 1], rotation: 90 }], plan: { tiles: [{ tile: "spire.png", shape: "level", height: 10 }] }
+    }));
+    await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(), MOD);
+    await page.waitForTimeout(300);
+    await saveShot("7 heights view, a turned tile");
+    const nameAndBox = () => page.evaluate(() => {
+      const find = o => (o.text?.startsWith?.("spire.png") ? o : o.children?.map(find).find(Boolean)), name = find(canvas.interface);
+      if ( !name ) return "gone";
+      const { sceneX, sceneY, size } = canvas.dimensions, drawn = name.parent.children, box = drawn[drawn.indexOf(name) - 1].getLocalBounds();
+      return [name.x, name.y, box.left, box.top, box.right, box.bottom].map((value, i) => Math.round(((value - (i % 2 ? sceneY : sceneX)) / size) * 10) / 10).join();
+    });
+    const turned = await nameAndBox();
+    check("a turned tile's name and box are turned with it", turned === "10.5,7.5,9.5,5.5,10.5,9.5", turned);
+    await page.evaluate(async () => { const { document: tile } = canvas.tiles.placeables[0]; await tile.update({ x: tile.x + (2 * canvas.dimensions.size) }); });
+    await page.waitForTimeout(500);
+    const moved = await nameAndBox();
+    await page.evaluate(async () => { await canvas.tiles.placeables[0].document.delete(); });
+    await page.waitForTimeout(500);
+    const deleted = await nameAndBox();
+    check("they go along when it is moved, and away when it is deleted", (moved === "12.5,7.5,11.5,5.5,12.5,9.5") && (deleted === "gone"), `${moved}, then ${deleted}`);
+    await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
     await page.evaluate(() => canvas.tokens.activate());
   });
 
   await group("API", async () => {
-    const other = await makeScene("Other", PICTURES.floor, { tiles: [{ src: PICTURES.chain, at: [1, 1, 3, 1], elevation: 20 }], tokens: [{ name: "GSPX Ghoul", at: [5, 5], src: PICTURES.token }] });
+    // In v14 the first and the last of these tiles sit on their corner, and the one between them on its middle.
+    const other = await makeScene("Other", PICTURES.floor, {
+      tiles: [{ src: PICTURES.chain, at: [1, 1, 3, 1], elevation: 20 }, { src: PICTURES.rug, at: [6, 8, 4, 2], rotation: 90 }, { src: PICTURES.rock, at: [12, 8, 4, 2], rotation: 90 }],
+      tokens: [{ name: "GSPX Ghoul", at: [5, 5], src: PICTURES.token }]
+    });
     const got = await page.evaluate(async ([MOD, id]) => {
       const { api } = game.modules.get(MOD), scene = game.scenes.get(id), flags = () => JSON.stringify([scene.flags[MOD] ?? null, scene.tiles.contents[0].flags[MOD] ?? null]);
       const plan = { areas: [{ name: "Pit", height: -40, box: [4, 4, 3, 3] }], tiles: [{ tile: "chain.png", shape: "level", height: 25 }] };
@@ -711,17 +768,28 @@ try {
       seen.changed = api.read(scene).areas;
       await api.apply(scene, seen.applied.before, { replace: true });
       seen.undone = JSON.stringify(api.read(scene)) === JSON.stringify(seen.empty);
+      seen.stopped = {};
+      for ( const kind of ["Scene", "Tile"] ) {
+        const hook = Hooks.on(`preUpdate${kind}`, () => false);
+        const error = await api.apply(scene, plan).then(() => "none", e => e.message);
+        Hooks.off(`preUpdate${kind}`, hook);
+        seen.stopped[kind] = { error, unchanged: JSON.stringify(api.read(scene)) === JSON.stringify(seen.empty) };
+      }
       seen.missing = await api.apply("GSPX Nowhere", plan).catch(e => e.message);
       seen.help = await api.help();
       seen.onScreen = canvas.scene.id === id;
       return seen;
     }, [MOD, other]);
     check("a scene that isn't on screen can be read: its size, tiles and places", !got.onScreen && (String(got.empty.size) === "20,15") && (String(got.empty.tiles[0].at) === "1,1,3,1") && got.empty.tiles[0].overhead, JSON.stringify(got.empty));
+    const places = got.empty.tiles.map(({ at, rotation = 0 }) => `${at} turned ${rotation}`).join("; ");
+    check("a turned tile is read back where it lies, whether it sits on its middle or its corner", places === "1,1,3,1 turned 0; 6,8,4,2 turned 90; 12,8,4,2 turned 90", places);
     check("a dry run reports and saves nothing", !got.dry.saved && (got.dry.added.join() === "Pit") && (got.afterDry === "[null,null]"), JSON.stringify([got.dry, got.afterDry]));
     check("a plan is used, with a warning for the token that stands on lowered floor", got.applied.saved && (got.after.areas[0].height === -40) && (got.after.tiles[0].height === 25) && /GSPX Ghoul stands on Pit/.test(got.applied.warnings[0]), JSON.stringify(got.applied.warnings));
     check("every mistake is named at once, and nothing is saved", ["9 x 9", "A: it needs a height", "A: it needs an outline", 'Pit: height can\'t be "deep"', "nope.png: there is no such tile"].every(w => got.mistake.includes(w)) && got.afterMistake, got.mistake);
     check("a plan can change one thing", (got.changed.length === 1) && (got.changed[0].height === -20) && (String(got.changed[0].box) === "4,4,3,3"), JSON.stringify(got.changed));
     check("the plan from before undoes it all", got.undone);
+    check("a plan that another module stops halfway changes nothing, and says why",
+      Object.values(got.stopped).every(({ error, unchanged }) => unchanged && /another module stopped/.test(error)), JSON.stringify(got.stopped));
     check("an unknown scene is named", /no scene called GSPX Nowhere/.test(got.missing), got.missing);
     check("help returns the README", /^# \[Grainserver\] Parallax/.test(got.help) && got.help.includes("## The plan"), `${got.help.length} characters`);
   });
@@ -828,6 +896,8 @@ try {
     const speeds = await speed([[5, 7.5], [10, 4], [15, 7.5], [10, 11]], 22);
     check("the view moves smoothly with raised walls", speeds.fps >= 50, JSON.stringify(speeds));
 
+    const reshaped = [await reshapedBy([7, 6, 8, 6]), await reshapedBy([3, 5, 3, 6])];
+    check("a wall in the middle of a room leaves the heights as they are, and one along a raised wall doesn't", reshaped.join() === "false,true", reshaped.join());
     await page.evaluate(() => canvas.scene.deleteEmbeddedDocuments("Wall", [], { deleteAll: true }));
     await page.waitForTimeout(700);
     check("without walls that block sight everything is left to Foundry", (await added()) === "0,0,0,0,0", await added());

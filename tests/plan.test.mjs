@@ -91,14 +91,29 @@ test("on a scene with levels, only tiles on the floor of the map's own level fol
   }
 });
 
+test("a level without a bottom, or without any height, has its floor where Foundry puts things on it, and nothing there is overhead", () => {
+  for ( const [bottom, top, floor, ceiling] of [[-Infinity, 0, 0, 20], [null, -10, -10, 10], [null, 30, 0, 30], [null, null, 0, 20], [5, 5, 5, 25]] ) {
+    const scene = withLevels({ bottom, top }), at = elevation => ({ ...scene.tiles[1], elevation });
+    assert.equal(heightAboveFloor(at(floor), scene), 0, `the floor from ${bottom} to ${top}`);
+    assert.deepEqual([floor, ceiling - 1, ceiling].map(elevation => liesOnFloor(at(elevation), scene)), [true, true, false], `on the floor from ${bottom} to ${top}`);
+  }
+});
+
 test("areas and tiles are added, and the same plan again changes nothing", () => {
   const plan = { areas: [pit], tiles: [{ tile: "chains.webp", shape: "level", height: 30 }] };
   const scene = makeScene();
   const change = changePlan(scene, map, plan);
-  assert.deepEqual(change.report, { added: ["Pit"], changed: [], removed: [], tiles: ["chains.webp"], warnings: [] });
+  assert.deepEqual(change.report, { settings: [], added: ["Pit"], changed: [], removed: [], tiles: ["chains.webp"], warnings: [] });
   assert.deepEqual(change.tiles, [{ _id: "t1", flags: { [MOD]: { shape: "level", height: 30, base: null, slope: null, direction: null } } }]);
   const saved = save(scene, change);
-  assert.deepEqual(changePlan(saved, map, plan), { flags: {}, tiles: [], report: { added: [], changed: [], removed: [], tiles: [], warnings: [] } });
+  assert.deepEqual(changePlan(saved, map, plan), { flags: {}, tiles: [], report: { settings: [], added: [], changed: [], removed: [], tiles: [], warnings: [] } });
+});
+
+test("a change of the scene's own settings is reported too", () => {
+  const scene = makeScene({ areas: [pit], backdrop: -50, white: 30 });
+  const told = (plan, options) => changePlan(scene, map, plan, options).report.settings;
+  assert.deepEqual(told({ backdrop: -50, origin: [1, 1], picture: "heights.webp", areas: [{ name: "Pit", height: -30 }] }), ["origin", "picture"]);
+  assert.deepEqual(told({ areas: [pit] }, { replace: true }), ["backdrop", "white"]);
 });
 
 test("a plan that was read can be sent back as it is", () => {
@@ -200,12 +215,13 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ areas: {} }), ["NotAPlan"]);
   assert.deepEqual(problems({ area: [] }), ["Unknown"]);
   assert.deepEqual(problems({ size: [31, 23] }), ["OtherMap"]);
+  assert.deepEqual([{ size: "20x20" }, { size: 30 }, { size: [30] }, { size: { width: 30, height: 20 } }].flatMap(plan => problems(plan)), Array(4).fill("Size"));
   assert.deepEqual(problems({ origin: 3, backdrop: "deep" }), ["Origin", "Number"]);
   assert.deepEqual(problems({ areas: [{ height: 5 }, null] }), ["NoName", "NoName"]);
   assert.deepEqual(problems({ areas: [pit, pit] }), ["SameName"]);
   assert.deepEqual(problems({ areas: [{ ...pit, heigth: 5 }] }), ["Unknown"]);
   assert.deepEqual(problems({ areas: [{ ...pit, height: "40 ft" }] }), ["Number"]);
-  assert.deepEqual(problems({ areas: [{ name: "Pit", outline: pit.outline }] }), ["NoHeight"]);
+  assert.deepEqual([undefined, null].flatMap(height => problems({ areas: [{ ...pit, height }] })), ["NoHeight", "NoHeight"]);
   assert.deepEqual(problems({ areas: [{ ...pit, shape: "round" }] }), ["Shape"]);
   assert.deepEqual(problems({ areas: [{ ...pit, slope: 2 }] }), ["NotForShape"]);
   assert.deepEqual(problems({ areas: [{ name: "Pit", height: 5 }] }), ["NoOutline"]);
@@ -213,8 +229,17 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [1, 1, 0], box: [1, 1, 2] }] }), ["Bad.circle", "Bad.box"]);
   assert.deepEqual(problems({ areas: [{ name: "Pit", remove: true }] }), ["NoSuchArea"]);
   assert.deepEqual(problems({ tiles: [{ tile: "chain.webp", shape: "level", height: 5 }] }), ["NoSuchTile"]);
-  assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "level" }] }), ["NoHeight"]);
+  assert.deepEqual([undefined, null].flatMap(height => problems({ tiles: [{ tile: "t1", shape: "level", height }] })), ["NoHeight", "NoHeight"]);
   assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "auto", slope: 1 }] }), ["NotForShape"]);
+  const rug = { tile: "rug.webp", shape: "level", height: 5 };
+  assert.deepEqual(problems({ tiles: [rug, { ...rug, height: 10 }] }), ["SameTile"]);
+  assert.deepEqual(problems({ tiles: [rug, { ...rug, at: [1, 1, 2, 2] }, { tile: "t2", height: 10 }] }), []);
+});
+
+test("a setting that a shape has no use for is refused with the shapes that do, of those that the thing can have", () => {
+  const shapes = plan => { try { changePlan(makeScene(), map, plan); } catch ( { problems } ) { return problems[0].data.shapes.split(", "); } };
+  assert.deepEqual(shapes({ areas: [{ ...pit, direction: 90 }] }), ["leaning", "stairs"]);
+  assert.deepEqual(shapes({ tiles: [{ tile: "t1", shape: "level", height: 5, direction: 90 }] }), ["leaning"]);
 });
 
 test("a tile can be a block that stands on something, and an area can't", () => {
@@ -240,6 +265,8 @@ test("a token on a raised or lowered floor gives a warning", () => {
   const ring = { ...pit, outline: [pit.outline, [[2, 2], [4, 2], [4, 4], [2, 4]]] };
   assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [ring] }).report.warnings, []);
   assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [{ ...pit, height: -5 }] }).report.warnings, [], "nobody notices one square");
+  const upstairs = withLevels(undefined, { tokens: ["map", "attic"].map(level => ({ ...tokens[0], name: level, level })) });
+  assert.deepEqual(changePlan(upstairs, map, { areas: [pit] }).report.warnings.map(({ data }) => data.token), ["map"], "only those on the map's own level");
 });
 
 test("a flight of stairs keeps its own settings, and only areas can be one", () => {
@@ -253,8 +280,21 @@ test("a flight of stairs keeps its own settings, and only areas can be one", () 
 
 test("a token on stairs only gives a warning if they climb far", () => {
   const tokens = [{ name: "Ghoul", x: 700, y: 700, width: 1, height: 1 }], outline = pit.outline;
-  const warned = climb => changePlan(makeScene({}, { tokens }), map, { areas: [{ name: "Stairs", shape: "stairs", height: climb + 5, climb, outline }] }).report.warnings.length;
+  const warned = (climb, ...below) => changePlan(makeScene({}, { tokens }), map, { areas: [...below, { name: "Stairs", shape: "stairs", height: climb + 15, climb, outline }] }).report.warnings.length;
   assert.deepEqual([warned(0), warned(5), warned(10)], [0, 0, 1]);
+  assert.deepEqual([warned(0, { ...pit, height: 5 }), warned(0, { ...pit, height: 10 })], [0, 1], "or stand on something high");
+});
+
+test("stairs that are lower than the floor at their top give a warning", () => {
+  const stairs = { name: "Stairs", shape: "stairs", height: 8, box: [2, 2, 2, 2] }, dais = { name: "Dais", height: 10, box: [1, 1, 6, 6] };
+  const warnings = areas => changePlan(makeScene(), map, { areas }).report.warnings;
+  const low = (top, height = 8) => [{ key: "LowStairs", data: { area: "Stairs", height, top } }];
+  assert.deepEqual(warnings([{ ...stairs, climb: 9 }]), low(9));
+  assert.deepEqual(warnings([{ ...stairs, base: 5, climb: 4 }]), low(9));
+  assert.deepEqual(warnings([dais, stairs]), low(10), "on a dais");
+  assert.deepEqual(warnings([{ ...stairs, height: -5 }]), low(0, -5));
+  assert.deepEqual(warnings([{ ...stairs, climb: 8 }]), [], "steps that are level, each higher than the one before");
+  assert.deepEqual(warnings([stairs, dais]), [], "what is listed later lies on top of them");
 });
 
 test("floor tiles follow the map, and overhead tiles stay flat unless they are told otherwise", () => {
@@ -292,6 +332,7 @@ test("every string the code uses is in the language file", () => {
     ...[...code.matchAll(/["`]GSPX\.([\w.]+)["`]/g)].map(match => match[1]),
     ...[...code.matchAll(/\b(?:say|button)\("([\w.]+)"/g)].map(match => match[1]),
     ...[...code.matchAll(/\bproblem\((?:\([^)]*\) \? )?"(\w+)"/g)].map(match => `Problem.${match[1]}`),
+    ...[...code.matchAll(/warnings\.push\({ key: "(\w+)"/g)].map(match => `Warning.${match[1]}`),
     ...["outline", "circle", "box"].map(key => `Problem.Bad.${key}`),
     ...["auto", "flat", "level", "block", "rooted", "leaning", "stairs"].map(shape => `Shape.${shape}`)
   ];

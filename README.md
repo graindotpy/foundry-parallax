@@ -109,7 +109,8 @@ pictures.
   on the map can't be raised: leave the wall right around it on the ground too.
 - **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
   floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
-  them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.
+  them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty. List them after what they
+  stand on, and before the walls beside them.
 - A drawing lies flat on top of the map, so one that covers a raised thing covers its sides for everybody.
 
 ## The plan
@@ -140,9 +141,9 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `origin` | Where the areas' positions are measured from, if not the scene's corner. For a map that is a tile: the tile's corner, such as `[4, 2]`. |
 | `backdrop` | The height of the scene's background when the map is a tile over it, such as `-200` for a storm far below. |
 | `doors` | How high the doors stand that have a picture in their wall settings, or `0` to keep them flat. If left out, each goes by the raised walls at both its ends: four fifths of the height of the lower one, and all of it for a secret door until it opens. Without those it lies on the floor. |
-| `picture`, `white`, `black` | A picture in shades of grey, stretched over the map, that gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
+| `picture`, `white`, `black` | The path of a picture in shades of grey, which is stretched over the map and gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
 | `size` | Its size in squares. Not needed to change a scene, but a plan with the wrong size is refused, so it can't end up on the wrong map. |
-| `scene`, `square`, `units`, `map` | The scene's name, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
+| `scene`, `id`, `square`, `units`, `map` | The scene's name and id, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
 
 | For an area | |
 | --- | --- |
@@ -150,24 +151,27 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `shape` | `level` (if left out): all of it at one height, with sheer sides. `rooted`: its outline stays on the ground and it rises, or sinks, to its middle. `leaning`: one end is on the ground and it rises evenly to the other end. `stairs`: a flight of steps, each with a raised front and its back on the ground. |
 | `height` | The height of its highest (or deepest) part. For `stairs`, the front of the highest step. |
 | `outline`, `circle`, `box` | Where it is: points `[across, down]`, or `[across, down, radius]`, or `[across, down, width, height]`. Each can also be a list of several, and an outline inside another one is a hole. For `stairs` they are the steps, from the lowest up; one may go on under the next. |
-| `base` | `rooted`, `leaning` and `stairs`: the height of its foot. If left out, it stands on whatever lies underneath (`stairs`: on the floor). |
+| `base` | `rooted`, `leaning` and `stairs`: the height of its foot. If left out, it stands on whatever lies underneath. |
 | `slope` | `rooted`: how many squares in from its outline it reaches its full height. If left out, it rises all the way to the middle. |
 | `direction` | `leaning`: which way its raised end points. `stairs`: which way they go up. 0 is the top of the map, 90 the right side. |
-| `steps` | `stairs`: how many steps to cut one outline into. |
+| `steps` | `stairs`: how many steps to cut one outline into, 100 at most. |
 | `climb` | `stairs`: how much higher the floor at the top is than that at the foot. 0 if left out. |
 | `remove` | `true` takes the area away. |
 
 | For a tile | |
 | --- | --- |
-| `tile` | Its id, or the file name of its picture, which stands for every tile with that picture. |
+| `tile` | Its id, or the file name of its picture, which stands for every tile with that picture. In a plan that is only for a preview any name will do for an id, along with the file name in `picture`. |
 | `shape` | `auto` (how every tile starts): a tile on the floor follows the heights of the map and an overhead one is flat. `flat`: it never moves. `block`: its top is at one height, and its sides go straight down to its `base`. Or `level`, `rooted` or `leaning`. Its outline is that of what is in its picture. |
 | `height`, `base`, `slope`, `direction` | As for an area, but a `leaning` tile's direction goes by its picture: 0 is the top of the picture. `base` starts at 0. |
-| `at`, `overhead`, `rotation`, `picture` | Where and what it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |
+| `picture`, `at`, `rotation`, `elevation`, `overhead`, `hidden` | What and where it is. `api.read` fills these in, the preview needs `at`, and changing them does nothing to the scene. |
 
 A plan only has to hold what should change: `{ "areas": [{ "name": "Peak", "height": 90 }] }` changes that one height.
 Everything it doesn't mention stays as it is, unless it is used with `replace`. An area's new `outline`, `circle` or `box`
-takes the place of what it had. A plan is checked as a whole before anything is saved. If something is wrong with it, the
-error lists every problem and nothing changes.
+takes the place of what it had, and `null` puts a setting back to what it is when it is left out. An area keeps its place
+in the list, and a new one goes on top of the others: for another order, use the whole plan with `replace`.
+
+A plan is checked as a whole before anything is saved. If something is wrong with it, the error lists every problem and
+nothing changes. Nothing changes either if a part of it can't be saved.
 
 ## API
 
@@ -177,7 +181,7 @@ a name, and doesn't have to be on screen.
 | | |
 | --- | --- |
 | `read(scene)` | The scene's plan, along with the id, picture, place and elevation of each tile. |
-| `await apply(scene, plan, { replace, dryRun })` | Check a plan and use it. Returns `{ scene, saved, added, changed, removed, tiles, warnings, before }`. `replace: true` also removes the areas and settings that the plan leaves out. `dryRun: true` checks and reports without saving. |
+| `await apply(scene, plan, { replace, dryRun })` | Check a plan and use it. Returns `{ scene, saved, settings, added, changed, removed, tiles, warnings, before }`: which of the scene's own settings changed, which areas were added, changed and removed, which tiles changed, and the plan from before. `replace: true` also removes the areas and settings that the plan leaves out. `dryRun: true` checks and reports without saving. |
 | `showHeights(on)` | Draw everything flat with names and heights over it, or stop doing that (`false`). |
 | `look(x, y, across)` | Put a spot in the middle of the screen, with this many squares from side to side. |
 | `await help()` | This page. |
@@ -286,7 +290,7 @@ outer one of its two outlines.
 - On a v14 scene with several levels, the heights belong to the level that the scene was made with. They show wherever that
   level's picture does, also from a level above it. Pictures of other levels are flat, and tiles that are only on other
   levels don't follow the heights or go behind them (`api.read` calls them `overhead`), but can have a shape and a height
-  of their own.
+  of their own. Walls that are only on other levels don't make a raised part a wall.
 
 ## Development
 

@@ -43,7 +43,9 @@ Stairs get a raised front on every step, so a flight looks like stairs and not l
 
 The easy way is to ask Claude: "Add parallax to the Crimson Hall." Claude works out which parts of the map are raised or lowered, can show you a preview to approve before anything changes, and puts the result on the scene. Each part gets a name and a height, such as "Ice mountain, 60 ft".
 
-If Claude gives you a plan as text instead, open the scene's settings, go to the **Parallax** tab, click **Paste plan** and paste it in. **Copy plan** there gives you the scene's plan as text, to keep as a backup or to hand to Claude for changes.
+If Claude gives you a plan as text instead, open the scene's settings, go to the **Parallax** tab, click **Paste plan** and paste it in. The plan changes what it mentions and leaves the rest of the map as it is.
+
+**Copy plan** on the same tab gives you the scene's plan as text, to hand to Claude for changes or to keep as a backup. To go back to a backup, first remove the areas on the tab and save, then paste it in.
 
 ### Checking and changing heights
 

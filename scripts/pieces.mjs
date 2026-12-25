@@ -6,7 +6,8 @@
  */
 import { doorHeights, doorShape } from "./doors.mjs";
 import {
-  besideDoor, blockHeights, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats
+  besideDoor, blockHeights, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats,
+  wallsBeside
 } from "./heights.mjs";
 import { MOD, isOnMapLevel, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { PAINT_FRAGMENTS, PAINT_VERTEX, makeReliefShader } from "./shader.mjs";
@@ -233,7 +234,7 @@ function makeField() {
   const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
   const across = sceneWidth / size, down = sceneHeight / size;
   const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));
-  const walls = sightWalls();
+  const walls = wallsBeside(sightWalls(), settings.areas, settings.origin);
   const doors = canvas.scene.walls.filter(wall => wall.door && wall.animation?.texture).map(({ id, c }) => [id, inSquares(c)]);
   const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength, walls, doors,
     picture ? [settings.picture, settings.white, settings.black] : null]);
@@ -253,11 +254,11 @@ function makeField() {
   };
 }
 
-/** The walls that block sight, in squares from the map's top left corner. Doors count too, whether they are open or not. */
+/** The walls on the map's level that block sight, in squares from the map's top left corner. Doors count too, open or not. */
 function sightWalls() {
   const { sceneX, sceneY, size } = canvas.dimensions;
   const { NONE } = CONST.EDGE_SENSE_TYPES ?? CONST.WALL_SENSE_TYPES; // The name since v14, and before
-  return canvas.scene.walls.filter(wall => wall.sight !== NONE)
+  return canvas.scene.walls.filter(wall => (wall.sight !== NONE) && isOnMapLevel(wall, canvas.scene))
     .map(({ c }) => c.map((value, i) => (value - (i % 2 ? sceneY : sceneX)) / size));
 }
 

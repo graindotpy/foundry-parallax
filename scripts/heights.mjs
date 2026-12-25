@@ -13,6 +13,9 @@ const FINEST = 32;
 const MOST_BLOCK_CELLS = 512 * 512;
 const FINEST_BLOCK = 128;
 
+/** The most cells along one side of the sheet: there are graphics cards that can't hold a longer picture. */
+const LONGEST = 4096;
+
 /* -------------------------------------------- */
 /*  How a piece rises                           */
 /* -------------------------------------------- */
@@ -179,30 +182,59 @@ export function distanceToLine(x, y, [x1, y1], [x2, y2]) {
   return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
 }
 
+/** The spots halfway from the middle of an edge to the nearest of these lines straight across from it, on both sides of the edge. */
+function halfwayAcross([[x1, y1], [x2, y2]], lines) {
+  const x = (x1 + x2) / 2, y = (y1 + y2) / 2, dx = y1 - y2, dy = x2 - x1;
+  const away = lines.map(([[a, b], [c, d]]) => {
+    const turn = (dx * (d - b)) - (dy * (c - a)), along = (((a - x) * dy) - ((b - y) * dx)) / turn;
+    return (along >= 0) && (along <= 1) ? (((a - x) * (d - b)) - ((b - y) * (c - a))) / turn : 0;
+  });
+  return [Math.max(...away.filter(t => t < -1e-9)), Math.min(...away.filter(t => t > 1e-9))].filter(Number.isFinite)
+    .map(t => [x + ((t * dx) / 2), y + ((t * dy) / 2)]);
+}
+
+/** A spot with this much of the most room that there is for a label will do, if it is nearer the middle. */
+const ROOMY = 0.8;
+
 /**
- * A spot well inside a part, for its label: of a grid of spots, the one furthest from the part's outline and holes.
+ * A spot well inside a part, for its label: of a grid of spots, those that are about as far from the part's outline and
+ * holes as any, and of these the one nearest the middle. What is so thin that the whole grid misses it gets its label
+ * halfway across.
  * @param {[number, number][][]} rings        The part
  * @param {[number, number][][][]} [above]    Parts that may lie on top of it, to keep clear of if there is room
  * @returns {[number, number]}
  */
 export function labelSpot(rings, above = []) {
-  // From the middle outwards, so that of equally good spots the one nearest the middle is taken.
-  const steps = Array.from({ length: 23 }, (_, i) => 0.5 + (((i % 2) ? -(i + 1) : i) / 48));
+  const steps = Array.from({ length: 23 }, (_, i) => (i + 1) / 24);
   const reach = ([ring]) => [0, 1].map(axis => ring.map(point => point[axis])).flatMap(values => [Math.min(...values), Math.max(...values)]);
-  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top;
+  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top, middle = [left + (across / 2), top + (down / 2)];
   const covers = above.filter(part => { const [l, r, t, b] = reach(part); return (l < right) && (r > left) && (t < bottom) && (b > top); });
   const edges = [rings, ...covers].flat().flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
   const isOn = (part, x, y) => part.filter(ring => inRing(ring, x, y)).length === 1;
-  let best = null, most = 0;
-  for ( const u of steps ) {
-    for ( const v of steps ) {
-      const x = left + (across * u), y = top + (down * v);
-      if ( !isOn(rings, x, y) || covers.some(part => isOn(part, x, y)) ) continue;
-      const away = Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to)));
-      if ( away > most + 1e-9 ) { most = away; best = [x, y]; }
+  const clear = spots => spots.filter(([x, y]) => isOn(rings, x, y) && !covers.some(part => isOn(part, x, y)))
+    .map(([x, y]) => ({ at: [x, y], room: Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to))), off: Math.hypot(x - middle[0], y - middle[1]) }));
+  let spots = clear(steps.flatMap(u => steps.map(v => [left + (across * u), top + (down * v)])));
+  if ( !spots.length ) spots = clear(edges.flatMap(edge => halfwayAcross(edge, edges)));
+  if ( !spots.length ) return covers.length ? labelSpot(rings) : middle;
+  const enough = ROOMY * Math.max(...spots.map(({ room }) => room));
+  return spots.filter(({ room }) => room >= enough).reduce((best, spot) => (spot.off < best.off ? spot : best)).at;
+}
+
+/**
+ * The names and heights to write on a map: one for each part of an area, and one for a whole flight of stairs.
+ * @param {ReturnType<import("./plan.mjs").readArea>[]} areas
+ * @returns {{name: string, height: number, spot: [number, number]}[]}
+ */
+export function areaLabels(areas) {
+  const labels = [];
+  for ( const [i, { name, shape, height, parts }] of areas.entries() ) {
+    const above = areas.slice(i + 1).flatMap(area => area.parts), middle = Math.floor(parts.length / 2);
+    for ( const [n, part] of parts.entries() ) {
+      if ( (shape === "stairs") && (n !== middle) ) continue;
+      labels.push({ name, height, spot: labelSpot(part, [...parts.slice(n + 1), ...above]) });
     }
   }
-  return best ?? (covers.length ? labelSpot(rings) : [left + (across / 2), top + (down / 2)]);
+  return labels;
 }
 
 /**
@@ -213,7 +245,8 @@ export function labelSpot(rings, above = []) {
  * @param {number} [finest]
  */
 export function cellsPerSquare(across, down, most = MOST_CELLS, finest = FINEST) {
-  return Math.min(finest, Math.max(1, Math.floor(Math.sqrt(most / (across * down)))));
+  const fit = Math.min(LONGEST / Math.ceil(Math.max(across, down)), Math.sqrt(most / (across * down)));
+  return Math.min(finest, Math.max(1, Math.floor(fit)));
 }
 
 /** Cells this near a sheer side have the height on both sides of it, so that the side is exactly at the outline... */
@@ -508,6 +541,27 @@ const LAYERS = 4;
 const PLACES = 256;
 
 /**
+ * What a step stands on right beside its outline. A sheer side is read from both sides of its outline, and there can be a
+ * wall beside the stairs, so that goes by the nearest cells of the step itself.
+ * @param {Float32Array} depth    From depthInside
+ * @param {number} w
+ * @param {number} h
+ * @param {number} x              The cell beside the step
+ * @param {number} y
+ * @param {(x: number, y: number) => number} foot    What a cell of the step stands on
+ * @returns {number|null}         Null if there are none, in a step that is thinner than a cell
+ */
+function footBeside(depth, w, h, x, y, foot) {
+  let sum = 0, count = 0;
+  for ( let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++ ) {
+    for ( let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++ ) {
+      if ( depth[(v * w) + u] >= 0 ) { sum += foot(u, v); count++; }
+    }
+  }
+  return count ? sum / count : null;
+}
+
+/**
  * Work out the height of every spot on a map. A later area lies on top of the earlier ones.
  *
  * A cell of the sheet has four values: the height inside the nearest sheer side, the height outside it, how deep inside it
@@ -547,6 +601,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
   const blocked = walls.length ? { ...nearestLines(walls, cols, rows, cells), walls, cols, cells } : null, table = [];
   const inCells = part => part.map(ring => ring.map(([x, y]) => [(x + origin[0]) * cells, (y + origin[1]) * cells]));
   for ( const { shape, height, base, slope, direction, climb = 0, parts } of areas ) {
+    // Stairs without a base stand on what was there before them, which each step covers for the ones after it.
+    const covered = ((shape === "stairs") && (base === undefined)) ? new Float32Array(cols * rows).fill(NaN) : null;
     for ( const [n, part] of parts.entries() ) {
       const rings = inCells(part), edges = edgesOf(rings);
       const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]);
@@ -567,8 +623,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
         const open = { left: !left, top: !top, right: right >= Math.floor(across * cells), bottom: bottom >= Math.floor(down * cells) };
         rise = (shape === "leaning") ? leaningRise(solid, w, h, { ...cell, direction }) : rootedRise(edgeDistance(solid, w, h, { ...cell, open }), { slope });
       }
-      // The heights of a step's back and front, which don't depend on the steps below it.
-      const step = (shape === "stairs") ? { back: (base ?? 0) + ((climb * (n + 1)) / parts.length), rise: height - (base ?? 0) - climb } : null;
+      const climbed = (climb * (n + 1)) / parts.length;
+      const foot = (x, y) => { const i = ((top + y) * cols) + left + x; return Number.isNaN(covered[i]) ? heightOf(sheet, 4 * i) : covered[i]; };
 
       const wall = (blocked && (shape === "level") && (height > 0)) ? wallCells({ depth, left, top, w, h }, blocked, table) : null;
 
@@ -585,8 +641,10 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           }
           if ( deep <= -AROUND ) continue;
           // What lies underneath here, and just outside the outline? That can be on the far side of an earlier area's side.
-          const under = heightOf(sheet, i), from = base ?? under;
-          const own = step ? step.back + (step.rise * rise[k]) : from + ((height - from) * (rise ? rise[k] : 1));
+          const under = heightOf(sheet, i);
+          const from = base ?? (covered && ((deep >= 0) ? foot(x, y) : footBeside(depth, w, h, x, y, foot))) ?? under;
+          const own = from + climbed + ((height - from - climb) * (rise ? rise[k] : 1));
+          if ( covered && (deep >= 0) ) covered[i / 4] = from;
           if ( heights ) heights[k] = own;
           if ( deep < AROUND ) {
             sides[i / 4] = Math.min(2, sides[i / 4] + 1);
@@ -803,6 +861,25 @@ export function liesNearHeights({ cols, rows, range }, [x, y, ax, ay, bx, by]) {
     }
   }
   return false;
+}
+
+/**
+ * Which walls are close to something raised? The others make no difference to the sheet of heights, so a change to them is no
+ * reason to work it out again.
+ * @param {[number, number, number, number][]} walls    Across and down of both ends, in squares from the map's corner
+ * @param {ReturnType<import("./plan.mjs").readArea>[]} areas
+ * @param {[number, number]} origin                     Where the areas' positions are measured from
+ */
+export function wallsBeside(walls, areas, origin) {
+  const parts = areas.filter(({ height }) => height > 0).flatMap(area => area.parts);
+  const isBeside = (x, y) => parts.some(rings => (rings.filter(ring => inRing(ring, x, y)).length === 1)
+    || rings.some(ring => ring.some((from, i) => distanceToLine(x, y, from, ring[(i + 1) % ring.length]) < 2 * WALL_REACH)));
+  return walls.filter(([x1, y1, x2, y2]) => {
+    // Spots at most a square apart don't miss anything within WALL_REACH.
+    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1;
+    return Array.from({ length: steps + 1 }, (_, i) => i / steps)
+      .some(t => isBeside(x1 + ((x2 - x1) * t) - origin[0], y1 + ((y2 - y1) * t) - origin[1]));
+  });
 }
 
 /* -------------------------------------------- */

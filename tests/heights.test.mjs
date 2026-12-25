@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  besideDoor, blockHeights, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights,
-  nearbyHeights, placeOnSheet, rootedRise, sheetForCard, splitParts, tileRise, toHalfFloats, traceOutline
+  areaLabels, besideDoor, blockHeights, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise,
+  liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, rootedRise, sheetForCard, splitParts, tileRise, toHalfFloats,
+  traceOutline, wallsBeside
 } from "../scripts/heights.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
@@ -86,12 +87,50 @@ test("a label sits well inside its part, even in a bent one or around a hole", (
   }
 });
 
+test("a label sits near the middle of a frame, beside its hole", () => {
+  const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  // The last one is as wide all round, but the spots that are tried come closer to the middle of its top.
+  for ( const [width, height] of [[10, 20], [20, 10], [10, 24]] ) {
+    const [x, y] = labelSpot([box(0, 0, width, height), box(2, 2, width - 4, height - 4)]);
+    assert.ok(Math.hypot(x - (width / 2), y - (height / 2)) < 4.5, `${width} by ${height}: ${x}, ${y}`);
+  }
+});
+
+test("a label sits inside a ring that is very thin for its size", () => {
+  const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  const turn = ring => ring.map(([x, y]) => [(0.8 * x) - (0.6 * y), (0.6 * x) + (0.8 * y)]);
+  const rings = { "a ledge around a pit": [box(0, 0, 32, 32), box(1, 1, 30, 30)], "a turned wall": [turn(box(0, 0, 60, 20)), turn(box(0.2, 0.2, 59.6, 19.6))] };
+  for ( const [name, [outer, hole]] of Object.entries(rings) ) {
+    for ( const part of [[outer, hole], [outer.toReversed(), hole]] ) {
+      const spot = labelSpot(part);
+      assert.ok(inRing(outer, ...spot) && !inRing(hole, ...spot), `${name}: ${spot}`);
+    }
+  }
+  // A lid that leaves only a thin rim of what is under it to be seen.
+  const [x, y] = labelSpot([box(0, 0, 32, 32)], [[box(1, 1, 30, 30)]]);
+  assert.ok(Math.min(x, y, 32 - x, 32 - y) < 1, `on the rim: ${x}, ${y}`);
+});
+
 test("a label keeps clear of what lies on top of its part, if there is room", () => {
   const box = (x, y, width, height) => [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
   const [x, y] = labelSpot([square], [[box(4, 4, 4, 4)], [box(20, 20, 2, 2)]]);
   assert.ok((Math.min(x, y) >= 3) && (Math.min(x, y) <= 3.25), `in the part that shows: ${x}, ${y}`);
   assert.deepEqual(labelSpot([square], [[box(1, 1, 9, 9)]]), [5, 5], "covered whole");
   assert.deepEqual(labelSpot([square], [[box(1, 1, 9, 9), box(4, 4, 2, 2)]]), [5, 5], "seen through a hole");
+});
+
+test("each pillar gets a label, and a flight of stairs one, about halfway up", () => {
+  const flight = { name: "Stairs", shape: "stairs", height: 5, direction: 90 };
+  const areas = [
+    { name: "Pillars", height: 20, circle: [[2, 2, 0.5], [8, 2, 0.5]] }, { ...flight, steps: 7, box: [2, 10, 7, 4] },
+    { ...flight, box: Array.from({ length: 7 }, (_, i) => [12 + i, 10, 1, 4]) }
+  ].map(readArea);
+  const labels = areaLabels(areas);
+  assert.deepEqual(labels.map(({ name, height }) => [name, height]), [["Pillars", 20], ["Pillars", 20], ["Stairs", 5], ["Stairs", 5]]);
+  for ( const [i, middle] of [[0, [2, 2]], [1, [8, 2]], [2, [5.5, 12]], [3, [15.5, 12]]] ) {
+    const [x, y] = labels[i].spot;
+    assert.ok(Math.hypot(x - middle[0], y - middle[1]) < 0.3, `${labels[i].name}: ${x}, ${y}`);
+  }
 });
 
 test("a level area is all at one height with sheer sides, and has holes", () => {
@@ -221,6 +260,22 @@ test("stairs can climb, stand on something, and have steps of their own", () => 
   const { at } = heightsOf([{ shape: "stairs", height: 28, base: 10, climb: 15, direction: 90, box: [[2, 2, 1, 3], [3, 2, 2, 3], [5, 2, 1, 3]] }]);
   near(at(2.97, 3), 15, 0.3); near(at(3.03, 3), 23, 0.3); near(at(4, 3), 21.5, 0.2); near(at(5.97, 3), 25, 0.3);
   assert.equal(at(6.03, 3), 0);
+});
+
+test("stairs without a base stand on what lies underneath, and not on their own steps or on what is beside them", () => {
+  const under = {
+    "a dais": [[{ height: 10, box: [1, 1, 5, 6] }]], "ground from a picture": [[], { ground: (cols, rows) => new Float32Array(cols * rows).fill(10) }],
+    "a pit": [[{ height: -20, box: [1, 1, 5, 6] }], {}, -20], "the floor, beside a wall": [[{ height: 40, box: [1, 1, 1, 6] }], {}, 0]
+  };
+  for ( const [name, [areas, more, foot = 10]] of Object.entries(under) ) {
+    const { at } = heightsOf([...areas, { shape: "stairs", height: foot + 7, climb: 2, steps: 4, box: [2, 2, 3, 4] }], 10, 10, more);
+    for ( const [n, front] of [6, 5, 4, 3].entries() ) {
+      // Steps of 5 high, at half a foot above each other.
+      for ( const x of [2.005, 3.5] ) for ( const back of [0.1, 0.9] ) {
+        near(at(x, front - back), foot + (0.5 * (n + 1)) + (5 * (1 - back)), 0.3, `${name}: step ${n + 1}, ${back} from its front, at ${x}`);
+      }
+    }
+  }
 });
 
 test("a curved step is as high all along its front", () => {
@@ -393,6 +448,17 @@ test("a door stands on the floor that is under it", () => {
   assert.equal(floor({ height: 20, box: [4, 4.9, 2, 0.2] }), 20, "on a wall that goes on across the doorway");
 });
 
+test("only walls beside something raised count, and the others make no difference to the sheet", () => {
+  const areas = [{ height: 20, box: [4, 0, 0.2, 6] }, { height: 20, circle: [8, 2, 0.4] }, { height: 5, box: [0, 8, 9, 4] }, { height: -20, box: [0, 0, 1, 1] }, { shape: "rooted", height: 40, circle: [1, 5, 1] }]
+    .map(area => readArea({ name: "A", ...area }));
+  const along = [5.1, 1, 5.1, 7], across = [-9, 4, 19, 4], byPillar = [8.5, 3, 9.5, 3], onPlatform = [4, 11, 5, 11], onRock = [2, 6, 1.5, 7];
+  const walls = [along, across, byPillar, onPlatform, onRock], others = [[1, 1, 2, 1], [8, 6, 12, 6], [12, 0, 12, 12]];
+  assert.deepEqual(wallsBeside([...others, ...walls], areas, [1, 1]), walls);
+  assert.deepEqual(wallsBeside([...others, ...walls], [areas[3]], [1, 1]), [], "a pit isn't raised");
+  const sheetWith = walls => mapHeights({ across: 14, down: 14, areas, origin: [1, 1], walls }).sheet;
+  assert.deepEqual(sheetWith(walls), sheetWith([...others, ...walls]));
+});
+
 test("positions can be measured from somewhere else, and a sheet of heights can lie underneath", () => {
   const moved = heightsOf([{ height: 10, box: [0, 0, 2, 2] }], 10, 10, { origin: [6, 3] });
   assert.deepEqual([moved.at(1, 1), moved.at(7, 4)], [0, 10]);
@@ -407,6 +473,15 @@ test("big maps get coarser cells and stay within the limit", () => {
     const cells = cellsPerSquare(across, down);
     assert.ok((cells === 1) || (across * down * cells * cells <= 2_500_000));
   }
+});
+
+test("the sheet of a long, thin map isn't longer than every graphics card can hold", () => {
+  for ( const [across, down] of [[200, 10], [10, 200], [204.7, 10]] ) {
+    const { cols, rows, cells } = heightsOf([], across, down);
+    assert.ok(Math.max(cols, rows) <= 4096, `${across} by ${down}: ${cols} by ${rows}`);
+    assert.ok(Math.max(cols, rows) + Math.max(across, down) > 4096, `${across} by ${down} could have more than ${cells} cells`);
+  }
+  assert.equal(cellsPerSquare(6000, 1), 1);
 });
 
 test("flat ground far from anything raised or lowered is known to be flat", () => {
