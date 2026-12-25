@@ -214,6 +214,21 @@ test("a token on a raised or lowered floor gives a warning", () => {
   assert.deepEqual(changePlan(makeScene({}, { tokens }), map, { areas: [{ ...pit, height: -5 }] }).report.warnings, [], "nobody notices one square");
 });
 
+test("a flight of stairs keeps its own settings, and only areas can be one", () => {
+  const stairs = { name: "Stairs", shape: "stairs", height: 8, direction: 90, steps: 6, climb: 3, box: [2, 2, 3, 3] };
+  const scene = save(makeScene(), changePlan(makeScene(), map, { areas: [stairs] }));
+  assert.deepEqual(readPlan(scene, map).areas, [stairs]);
+  assert.equal(readArea(stairs).parts.length, 6);
+  assert.throws(() => changePlan(makeScene(), map, { tiles: [{ tile: "t1", shape: "stairs", height: 5 }] }), ({ problems }) => problems[0].key === "Shape");
+  assert.throws(() => changePlan(makeScene(), map, { areas: [{ ...pit, steps: 3 }] }), ({ problems }) => problems[0].key === "NotForShape");
+});
+
+test("a token on stairs only gives a warning if they climb far", () => {
+  const tokens = [{ name: "Ghoul", x: 700, y: 700, width: 1, height: 1 }], outline = pit.outline;
+  const warned = climb => changePlan(makeScene({}, { tokens }), map, { areas: [{ name: "Stairs", shape: "stairs", height: climb + 5, climb, outline }] }).report.warnings.length;
+  assert.deepEqual([warned(0), warned(5), warned(10)], [0, 0, 1]);
+});
+
 test("floor tiles follow the map, and overhead tiles stay flat unless they are told otherwise", () => {
   assert.deepEqual(readTile(undefined, false), { shape: "auto" });
   assert.equal(readTile(undefined, true), null);
@@ -250,7 +265,7 @@ test("every string the code uses is in the language file", () => {
     ...[...code.matchAll(/\b(?:say|button)\("([\w.]+)"/g)].map(match => match[1]),
     ...[...code.matchAll(/\bproblem\((?:\([^)]*\) \? )?"(\w+)"/g)].map(match => `Problem.${match[1]}`),
     ...["outline", "circle", "box"].map(key => `Problem.Bad.${key}`),
-    ...["auto", "flat", "level", "rooted", "leaning"].map(shape => `Shape.${shape}`)
+    ...["auto", "flat", "level", "rooted", "leaning", "stairs"].map(shape => `Shape.${shape}`)
   ];
   assert.ok(keys.length > 40);
   const find = key => key.split(".").reduce((at, part) => at?.[part], strings.GSPX);

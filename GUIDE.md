@@ -5,17 +5,17 @@ audience: GM
 
 # Parallax
 
-Gives maps depth: mountains, pillars and hanging chains lean as you move the view, and pits sink into the floor.
+Gives maps depth: mountains, walls, stairs and hanging chains lean as you move the view, and pits sink into the floor.
 
 ## What it's for
 
 A battle map is a flat picture, so a cliff and a rug look equally tall. With this module the tall parts of a map lean away from the middle of your screen as you pan and zoom, and the deep parts sink away, the way they would if you were looking down on the real place. A mountain's foot stays where it is while its peak moves, so it looks like one solid thing that rises from the ground. Pillars, blocks and the walls of a pit show their sides as you move past them, in their own stone and darker towards the foot.
 
-Only the look of the map changes. Tokens, walls, doors, lights, the grid and measuring all work exactly as before.
+Only the look of the map changes. Tokens, sight, movement, doors, lights, the grid and measuring all work exactly as before.
 
 ## When to use it
 
-Use it on maps with something tall or deep that nobody walks on: cliffs and rocks, pillars and statues, walls seen from above, chasms and pits, hanging chains, roofs, bridges overhead, or a storm far below a tower.
+Use it on maps with something tall or deep that nobody walks on: cliffs and rocks, pillars and statues, the walls of a building, flights of stairs, chasms and pits, hanging chains, roofs, bridges overhead, or a storm far below a tower.
 
 Leave the floor that characters walk on alone. Tokens always stay flat on the map, so a raised balcony would seem to slide about under the feet of whoever stands on it. A low step or platform, up to about one square high, is fine.
 
@@ -27,7 +27,15 @@ There is nothing to click. Move around the map and the scenery leans; stop and i
 
 Overhead tiles still fade when a token walks under them.
 
-Players still can't see past walls that block sight. If you put such walls along the edges of a pillar, the pillar leans for everybody, but its sides are behind the walls and only you see them. A drawing always lies flat on top of the map, so take away any shape that you have drawn over a pillar or a pit, or it covers the sides.
+A drawing always lies flat on top of the map, so take away any shape that you have drawn over a pillar or a pit, or it covers the sides.
+
+### Walls and stairs
+
+Raised walls give a dungeon the most depth: they stand up around the rooms, and you see their stone sides as you move past. Where a wall that blocks sight runs along a raised wall, players see its top next to all the floor that they can see, and it is lit like that floor. They still can't see what is behind it, and nothing changes in what their tokens can see. This works for walls and for pillars up to about two squares thick. A bigger block with sight walls along its edges leans for everybody, but its sides stay hidden from players.
+
+When Claude raises the walls of a map, it leaves out the doors and a little of the wall on each side of them, so that they stay flat and line up with the door you click. If you draw the walls yourself, do the same.
+
+Stairs get a raised front on every step, so a flight looks like stairs and not like stripes on the floor. Both ends stay on the ground, so tokens can walk up and down without anything sliding about under them.
 
 ### Giving a map its heights
 
