@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { cellsPerSquare, distanceToLine, inRing, labelSpot } from "../scripts/heights.mjs";
 import { readArea } from "../scripts/plan.mjs";
 import { areaOf, closeGaps, dropSlivers, joinRings } from "./outlines/join.mjs";
-import { isWindow, knowsWall, paintWall, postsOf, UNKNOWN_WALL } from "./outlines/walls.mjs";
+import { isWindow, knowsWall, paintDoor, paintWall, UNKNOWN_WALL } from "./outlines/walls.mjs";
 
 /** Dungeondraft's units in a square. */
 const SQUARE = 256;
@@ -160,7 +160,7 @@ export function wallsArea(level, { across, down, size, grow = 0, doors }) {
     return paintWall({ ...wall, openings }, { size, least });
   });
   let rings = closeGaps(joinRings(paint), least);
-  if ( !doors ) rings = dropSlivers(joinRings(rings, doorways.flatMap(postsOf)), least);
+  if ( !doors ) rings = dropSlivers(joinRings(rings, doorways.flatMap(paintDoor)), least);
   if ( grow ) rings = closeGaps(joinRings(rings.map(ring => growRing(ring, areaOf(ring) < 0 ? -grow : grow))), least);
   const outline = rings.filter(ring => Math.abs(areaOf(ring)) > least * least).map(ring => tidy(ring, CLOSER));
 

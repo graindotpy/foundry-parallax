@@ -28,12 +28,12 @@ export const knowsWall = name => name in PAINT;
 const PANES = Object.freeze({ churchwindow_red: { long: 0.39, left: 0.054, right: 0.059 } });
 
 /**
- * The doors with posts that lie on the walls beside them: from where to where those are, measured from the middle of the
- * door, and half of how wide they are.
+ * The doors whose posts are painted over the walls beside them: from where to where the posts are, measured from the middle
+ * of the door, half of how wide they are, and half of how thick the door between them is.
  */
-const POSTS = Object.freeze({
-  door_16: { from: 1.363, to: 1.487, half: 0.268 },
-  door_18: { from: 0.871, to: 1.004, half: 0.154 }
+const DOORS = Object.freeze({
+  door_16: { from: 1.363, to: 1.487, post: 0.268, leaf: 0.115 },
+  door_18: { from: 0.871, to: 1.004, post: 0.154, leaf: 0.105 }
 });
 
 /** What a corner is like in the file. Any other is cut off. */
@@ -162,11 +162,13 @@ function linesBetween({ line, loop }, openings, least) {
 /** Is this opening a window, which is as high as the wall around it, and no door? */
 export const isWindow = ({ name }) => /window/i.test(name);
 
-/** The outlines of a door's posts, if they lie on the walls beside it. */
-export function postsOf({ name, at, way }) {
-  if ( !POSTS[name] ) return [];
-  const { from, to, half } = POSTS[name];
-  return [-1, 1].flatMap(side => paintLine([from, to].map(by => along(at, way, side * by)), { strip: 1, left: half, right: half }));
+/** The outlines of a door's picture, if that lies on the walls beside it. */
+export function paintDoor({ name, at, way }) {
+  if ( !DOORS[name] ) return [];
+  const { from, to, post, leaf } = DOORS[name];
+  return [[-to, -from, post], [-from, from, leaf], [from, to, post]].flatMap(([start, end, half]) => {
+    return paintLine([along(at, way, start), along(at, way, end)], { strip: 1, left: half, right: half });
+  });
 }
 
 /**

@@ -146,10 +146,11 @@ test("a room with a door in its wall has no hole", () => {
     [5.1, 4], [5, 4.1], [1, 4.1], [0.9, 4]]);
 });
 
-test("a door's posts stay on the ground too, unless the doors are pictures of their own", () => {
-  const doors = [wall([[1, 1], [1, 3]]), wall([[1, 3], [3, 3]], { portals: [portal("door_18", 2, 3, 0.988)] })];
-  near(outlineOf(doors, { doors: "apart" }), [[[0.9, 1], [1.1, 1], [1.1, 3], [0.9, 3]]]);
-  near(outlineOf(doors), [[[0.9, 1], [1.1, 1], [1.1, 2.846], [0.996, 2.846], [0.996, 3], [0.9, 3]]]);
+test("what a door is painted over stays on the ground too, unless the doors are pictures of their own", () => {
+  const doors = [wall([[1, 1], [1, 3]]), wall([[1, 3], [3, 3]], { portals: [portal("door_18", 2, 3, 0.988)] }), wall([[2, 2], [2, 4]])];
+  near(outlineOf(doors, { doors: "apart" }), [[[0.9, 1], [1.1, 1], [1.1, 3], [0.9, 3]], [[1.9, 2], [2.1, 2], [2.1, 4], [1.9, 4]]]);
+  near(outlineOf(doors), [[[0.9, 1], [1.1, 1], [1.1, 2.846], [0.996, 2.846], [0.996, 3], [0.9, 3]],
+    [[1.9, 3.105], [2.1, 3.105], [2.1, 4], [1.9, 4]], [[1.9, 2], [2.1, 2], [2.1, 2.895], [1.9, 2.895]]]);
 });
 
 test("a window with a thin pane is thin there, unless the map is too large to draw that", () => {
