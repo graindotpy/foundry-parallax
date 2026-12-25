@@ -157,6 +157,17 @@ test("what ends at a wall or goes on under it leaves its side whole", () => {
   for ( let x = 1; x < 9; x += 0.004 ) near(plinth.at(x, 4.997), 20, 0.05, `the wall above the plinth at ${x}`);
 });
 
+test("the front of a step is sharp right up to the wall that it ends at", () => {
+  for ( let shift = 0; shift < 0.04; shift += 0.004 ) {
+    const { at, cells } = heightsOf([{ height: 5, outline: [[1, 1], [7, 1], [7, 4.6 + shift], [1, 4.5 + shift]] }, { height: 20, outline: [[4, 0], [9, 0], [9, 10], [6.5, 10]] }]);
+    for ( let x = 4.9; x < 5.13; x += 0.1 / cells ) { // The wall starts at 5.14 there.
+      const front = 4.5 + shift + ((x - 1) / 60);
+      near(at(x, front - (0.05 / cells)), 5, 0.01, `the step at ${x}, ${front}`);
+      near(at(x, front + (0.05 / cells)), 0, 0.01, `in front of it at ${x}, ${front}`);
+    }
+  }
+});
+
 test("cells where several sides meet are marked for the graphics card, and keep what they say about sight", () => {
   const field = heightsOf([{ height: 3, box: [2, 2, 3, 6] }, { height: 20, box: [5, 1, 0.2, 8] }], 10, 10, { walls: [[5.1, 1, 5.1, 9]] });
   const card = sheetForCard(field), plain = toHalfFloats(field.sheet), marked = [...card.keys()].filter(i => card[i] !== plain[i]);

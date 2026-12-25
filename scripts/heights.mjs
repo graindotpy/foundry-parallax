@@ -599,12 +599,12 @@ function tellApart({ sheet, faces, cols, rows, sides, laid, floor }) {
         else count++;
       }
 
-      // Is what the sheet says right? Look at 16 spots.
+      // Is what the sheet says right? Look at 16 spots, and at the cells themselves: an outline can cut off just a corner.
       for ( let c = 0; c < 4; c++ ) for ( let j = 0; j < 3; j++ ) own[j][c] = sheet[(4 * four[c]) + j];
       let wrong = false;
       used.fill(0, 0, count);
-      for ( let spot = 0; spot < 16; spot++ ) {
-        const u = (0.5 + (spot % 4)) / 4, v = (0.5 + (spot >> 2)) / 4;
+      for ( let spot = 0; spot < 20; spot++ ) {
+        const u = (spot < 16) ? (0.5 + (spot % 4)) / 4 : spot & 1, v = (spot < 16) ? (0.5 + (spot >> 2)) / 4 : (spot >> 1) & 1;
         let n = count - 1;
         while ( n && (between(depths, 4 * n, u, v) < 0) ) n--;
         used[n] = 1;
