@@ -40,9 +40,9 @@ const GUIDE_FRAGMENT = `#version 300 es
     Seen seen = look(vPicture, edge);
     // A side is right at its outline, so go a little way in to be sure to be on the wall.
     highp vec2 at = (seen.side > 0.0) ? seen.outline + (inPicture() * seen.into) : seen.at;
-    highp vec4 cell = textureLod(reliefHeights, onSheet(at), 0.0);
-    if ( (cell.b < 0.0) || (cell.a <= 0.0) ) return;
-    guide = vec4((at - vPicture) * guideMap.zw, cell.a * guideSquare, 1.0);
+    highp float reach = sightAt(at);
+    if ( reach == 0.0 ) return;
+    guide = vec4((at - vPicture) * guideMap.zw, reach * guideSquare, 1.0);
   }`;
 
 const FILTER_VERTEX = `precision highp float;
@@ -204,7 +204,7 @@ export function shapeSight(field, currentView) {
   const piece = followingPiece(field, placeOnSheet(field, [0, 0, sceneRect.width, 0, sceneRect.width, sceneRect.height, 0, sceneRect.height].map(value => value / size)));
   const geometry = new PIXI.Geometry().addAttribute("aVertexPosition", [0, 0, 1, 0, 1, 1, 0, 1], 2).addIndex([0, 1, 2, 0, 2, 3]);
   const shader = PIXI.Shader.from(GUIDE_VERTEX, GUIDE_FRAGMENT, {
-    reliefHeights: field.heights, reliefNear: field.nearby, reliefFaces: field.faces, guideMap: [0, 0, 1, 1], guideSquare: 1
+    reliefHeights: field.heights, reliefNear: field.nearby, reliefFaces: field.faces, reliefLayers: field.layers, guideMap: [0, 0, 1, 1], guideSquare: 1
   });
   const mesh = new PIXI.Mesh(geometry, shader);
   mesh.state.blend = false;

@@ -37,7 +37,8 @@ export const VERTEX = `
 export const LOOK = `
   uniform highp sampler2D reliefHeights;   // the height of every spot, or what mapHeights in heights.mjs describes
   uniform highp sampler2D reliefNear;      // the lowest and highest height around it
-  uniform sampler2D reliefFaces;           // for each cell which way its side faces
+  uniform highp sampler2D reliefLayers;    // the areas at places where several sides meet, from mapHeights
+  uniform sampler2D reliefFaces;           // for each cell which way its side faces, and the number of its place in there
   uniform highp vec2 reliefSheet[3];   // where the picture is in those two, as for reliefArt
   uniform highp vec2 reliefScale;      // how much a height of 0 leans, and how much more a height of 1 does
   uniform highp vec2 reliefRange;      // the least and the most that anything in the picture leans
@@ -64,13 +65,49 @@ export const LOOK = `
   }
 
   /**
+   * The same as cellAt, for a place between four cells where the sides of several areas meet. The areas are told apart there,
+   * from the top one down. The first one that has the spot inside its outline is what is there, and the nearest side is its
+   * own or that of an area above it.
+   */
+  highp vec3 layersAt(highp vec2 at, highp vec3 cell) {
+    ivec2 last = textureSize(reliefHeights, 0) - 2;
+    highp vec2 spot = (at * vec2(last + 2)) - 0.5, first = clamp(floor(spot), vec2(0.0), vec2(last));
+    ivec2 number = ivec2((255.0 * texelFetch(reliefFaces, ivec2(first), 0).ba) + 0.5);
+    int place = number.x + (256 * number.y) - 1;
+    if ( place < 0 ) return cell;
+    highp vec2 between = vec2(2 * (place % 256), 8 * (place / 256)) + 0.5 + clamp(spot - first, 0.0, 1.0), size = vec2(textureSize(reliefLayers, 0));
+    highp vec3 above = vec3(0.0, 0.0, -3.0), own = vec3(0.0, 0.0, -1.0);
+    for ( int i = 0; i < 4; i++ ) {
+      highp vec2 layer = textureLod(reliefLayers, (between + vec2(0.0, 2.0 * float(i))) / size, 0.0).rg;
+      if ( layer.g < 0.0 ) {
+        if ( (own.b < 0.0) && (layer.g > above.b) ) above.rb = layer;
+      }
+      else if ( own.b < 0.0 ) own = layer.rrg;
+      else {
+        own.g = layer.r;
+        break;
+      }
+    }
+    return (own.b <= -above.b) ? own : vec3(above.r, own.r, above.b);
+  }
+
+  /**
    * What the sheet says about a spot: the height inside the nearest sheer side, the height outside it, and how many cells deep
    * inside it the spot is. Past the sheet's edges there is flat ground, far from any side.
    */
   highp vec3 cellAt(highp vec2 at) {
     at = onSheet(at);
     if ( !within(at) ) return vec3(0.0, 0.0, -3.0);
-    return textureLod(reliefHeights, at, 0.0).rgb;
+    highp vec4 cell = textureLod(reliefHeights, at, 0.0);
+    return (cell.a < 0.0) ? layersAt(at, cell.rgb) : cell.rgb;
+  }
+
+  /** What the sheet says about sight and light at a spot on something raised: the fourth value of its cell. 0 beside that. */
+  highp float sightAt(highp vec2 at) {
+    highp vec3 cell = cellAt(at);
+    if ( (cell.b < 0.0) ? (cell.g < cell.r) : (cell.r < cell.g) ) return 0.0;
+    highp float value = abs(texelFetch(reliefHeights, ivec2(clamp(onSheet(at), 0.0, 0.99999) * vec2(textureSize(reliefHeights, 0))), 0).a);
+    return (value < 0.0015) ? 0.0 : value; // At places with layers it is below 0, and never 0: see sheetForCard in heights.mjs.
   }
 
   /**
@@ -311,6 +348,7 @@ paint(`
 const UNIFORMS = {
   reliefHeights: null,
   reliefNear: null,
+  reliefLayers: null,
   reliefFaces: null,
   reliefPaint: null,
   reliefArt: [0, 0, 1, 0, 0, 1],

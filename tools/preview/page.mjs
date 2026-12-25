@@ -2,7 +2,9 @@
  * The script of the preview page. tools/preview.mjs puts it in the page along with the module's own scripts, the plan
  * and the pictures.
  */
-import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
+import {
+  greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats
+} from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, PAINT_FRAGMENTS, PAINT_VERTEX, VERTEX } from "../../scripts/shader.mjs";
 import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
@@ -73,7 +75,7 @@ function makeTexture(filter, fill) {
 const numbersTexture = (numbers, cols, rows, inside, format, filter) => makeTexture(filter, () => {
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.texImage2D(gl.TEXTURE_2D, 0, inside, cols, rows, 0, format, gl.HALF_FLOAT, toHalfFloats(numbers));
+  gl.texImage2D(gl.TEXTURE_2D, 0, inside, cols, rows, 0, format, gl.HALF_FLOAT, (numbers instanceof Uint16Array) ? numbers : toHalfFloats(numbers));
 });
 
 const colourTexture = (colours, cols, rows) => makeTexture(gl.LINEAR, () => {
@@ -156,16 +158,17 @@ function makeLayers() {
   const ground = grey && ((cols, rows) => greyHeights(readPixels(grey, cols, rows), settings.black, settings.white));
   const field = mapHeights({ across: ACROSS, down: DOWN, areas: settings.areas, origin: settings.origin, ground });
   const near = nearbyHeights(field, (2 * LEAN) / plan.square);
-  const { faces, cols, rows } = field;
+  const { faces, layers, cols, rows } = field;
   const ofMap = {
-    reliefHeights: numbersTexture(field.sheet, cols, rows, gl.RGBA16F, gl.RGBA, gl.LINEAR),
+    reliefHeights: numbersTexture(sheetForCard(field), cols, rows, gl.RGBA16F, gl.RGBA, gl.LINEAR),
     reliefNear: numbersTexture(near.range, near.cols, near.rows, gl.RG16F, gl.RG, gl.NEAREST),
-    reliefFaces: colourTexture(faces, cols, rows)
+    reliefFaces: colourTexture(faces, cols, rows),
+    reliefLayers: numbersTexture(layers.numbers, layers.cols, layers.rows, gl.RG16F, gl.RG, gl.LINEAR)
   };
 
   const layer = (picture, at, rotation, given) => {
     const corners = cornersOf(at, rotation), image = images[picture], cutOff = liesOnMap(corners, EDGES, 0.02);
-    const made = { corners, cutOff, texture: pictureTexture(image), maps: { reliefHeights: white, reliefNear: white, reliefFaces: none, reliefPaint: none } };
+    const made = { corners, cutOff, texture: pictureTexture(image), maps: { reliefHeights: white, reliefNear: white, reliefFaces: none, reliefLayers: white, reliefPaint: none } };
     if ( given?.shape === "auto" ) {
       const sheet = placeOnSheet(field, corners);
       if ( liesNearHeights(near, sheet) ) {

@@ -432,6 +432,12 @@ function wallCells(depth, w, h, away, cell) {
 /** The height of a cell on a sheet from mapHeights, of which the values start at i. */
 const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
 
+/** Where the sides of areas meet, at most this many areas are told apart between four cells. The shader counts on it too. */
+const LAYERS = 4;
+
+/** How many of those places lie next to each other in the texture with their layers. */
+const PLACES = 256;
+
 /**
  * Work out the height of every spot on a map. A later area lies on top of the earlier ones.
  *
@@ -439,6 +445,10 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * the cell is (below 0 is outside), and for a raised wall how far around the cell to look for the floor beside it, in
  * squares, or 0. That is how the tops of walls get seen and lit along with the floor (sight.mjs). Read between cells like
  * any picture, they put sheer sides exactly at their outline, at any angle, where a single height would make them jagged.
+ *
+ * Where the sides of two areas are close together, or one ends at another, that isn't enough: a cell knows one side. The
+ * places between four cells where it would go wrong get a description of their own, which has the height and the depth of each
+ * area there. See tellApart, and layersAt() in shader.mjs.
  * @param {object} map
  * @param {number} map.across             The map's size in squares
  * @param {number} map.down
@@ -446,8 +456,9 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * @param {[number, number]} [map.origin] Where the areas' positions are measured from, in squares
  * @param {(cols: number, rows: number) => Float32Array} [map.ground]   The heights underneath the areas, if not all 0
  * @param {[number, number, number, number][]} [map.walls]   The walls that block sight: across and down of both ends, in squares
- * @returns {{sheet: Float32Array, faces: Uint8Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean}}
- *   faces: for each cell which way its sheer side faces, see noteSide
+ * @returns {{sheet: Float32Array, faces: Uint8Array, layers: {numbers: Float32Array, cols: number, rows: number}, cols: number,
+ *   rows: number, cells: number, low: number, high: number, walled: boolean}}
+ *   faces: for each cell which way its sheer side faces (see noteSide), and the number of its place in the layers, or 0.
  *   walled: does any raised part belong to a wall that blocks sight?
  */
 export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [] }) {
@@ -458,7 +469,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( floor ) sheet[i] = sheet[i + 1] = floor[i / 4];
     sheet[i + 2] = -AROUND;
   }
-  const faces = new Uint8Array(sheet.length);
+  const faces = new Uint8Array(sheet.length), sides = new Uint8Array(cols * rows), laid = [];
   for ( let i = 0; i < faces.length; i += 4 ) faces[i] = faces[i + 1] = 128;
   const notes = { faces, tops: new Float32Array(cols * rows).fill(-Infinity), blend: BLEND * cells };
 
@@ -493,6 +504,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
       walled ||= !!wall;
 
       const rooted = (shape === "rooted") && (base === undefined);
+      const heights = (rooted || (shape === "level")) ? null : new Float32Array(w * h);
+      laid.push({ left, top, w, h, depth, height, heights, lift: rooted ? rise : null });
       for ( let y = 0, k = 0; y < h; y++ ) {
         for ( let x = 0, i = 4 * (((top + y) * cols) + left); x < w; x++, k++, i += 4 ) {
           const deep = depth[k];
@@ -505,7 +518,11 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           // What lies underneath here, and just outside the outline? That can be on the far side of an earlier area's side.
           const under = heightOf(sheet, i), from = base ?? under;
           const own = step ? step.back + (step.rise * rise[k]) : from + ((height - from) * (rise ? rise[k] : 1));
-          if ( deep < AROUND ) noteSide(notes, i / 4, edges[nearest[k]], left + x + 0.5, top + y + 0.5, deep, own, under);
+          if ( heights ) heights[k] = own;
+          if ( deep < AROUND ) {
+            sides[i / 4]++;
+            noteSide(notes, i / 4, edges[nearest[k]], left + x + 0.5, top + y + 0.5, deep, own, under);
+          }
           const beside = Math.abs(deep) < BESIDE;
           if ( (deep < 0) && !beside && (Math.abs(sheet[i + 2]) < BESIDE) ) continue; // Another side is nearer.
           const shared = (deep >= 0) && (Math.abs(sheet[i + 2]) < deep + 0.5);
@@ -518,6 +535,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
       }
     }
   }
+  const layers = tellApart({ sheet, faces, cols, rows, sides, laid, floor });
 
   let low = 0, high = 0;
   for ( let i = 0; i < sheet.length; i += 4 ) {
@@ -525,7 +543,90 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( height < low ) low = height;
     else if ( height > high ) high = height;
   }
-  return { sheet, faces, cols, rows, cells, low, high, walled };
+  return { sheet, faces, layers, cols, rows, cells, low, high, walled };
+}
+
+/**
+ * Find the places between four cells where the sheet is wrong, because a cell knows only one side, and describe the areas that
+ * meet there one by one, from the top one down. The number of the place goes into the faces of its first cell.
+ * @param {object} field
+ * @param {Uint8Array} field.sides    How many outlines are near each cell
+ * @param {object[]} field.laid       Each part of the areas in the order they lie on each other: where its cells are, how
+ *   deep inside it they are, and its height there. Or the lift it gives to what lies underneath.
+ * @returns {{numbers: Float32Array, cols: number, rows: number}}    Height and depth for each of four cells and each layer
+ */
+function tellApart({ sheet, faces, cols, rows, sides, laid, floor }) {
+  const places = [], most = laid.length + 1;
+  const heights = new Float32Array(4 * most), depths = new Float32Array(4 * most), used = new Uint8Array(most);
+  const between = (values, i, u, v) => (((values[i] * (1 - u)) + (values[i + 1] * u)) * (1 - v)) + (((values[i + 2] * (1 - u)) + (values[i + 3] * u)) * v);
+  const own = [0, 1, 2].map(() => new Float32Array(4));
+  for ( let y = 0; y < rows - 1; y++ ) {
+    const near = laid.filter(({ top, h }) => (y >= top - 1) && (y < top + h));
+    for ( let x = 0, i = y * cols; x < cols - 1; x++, i++ ) {
+      if ( (sides[i] < 2) && (sides[i + 1] < 2) && (sides[i + cols] < 2) && (sides[i + cols + 1] < 2) ) continue;
+      const four = [i, i + 1, i + cols, i + cols + 1];
+
+      // The areas here, from the bottom up.
+      let count = 1;
+      for ( let c = 0; c < 4; c++ ) { heights[c] = floor ? floor[four[c]] : 0; depths[c] = AROUND; }
+      for ( const part of near ) {
+        const at = x - part.left, down = y - part.top;
+        if ( (at < -1) || (at >= part.w) ) continue;
+        let least = AROUND, deepest = -AROUND;
+        for ( let c = 0; c < 4; c++ ) {
+          const col = at + (c & 1), row = down + (c >> 1), k = (row * part.w) + col;
+          const inside = (col >= 0) && (row >= 0) && (col < part.w) && (row < part.h), depth = inside ? part.depth[k] : -AROUND;
+          depths[(4 * count) + c] = depth;
+          heights[(4 * count) + c] = inside && part.heights ? part.heights[k] : part.height;
+          least = Math.min(least, depth);
+          deepest = Math.max(deepest, depth);
+          if ( part.lift && (depth >= 0) ) for ( let j = c; j < 4 * count; j += 4 ) heights[j] += (part.height - heights[j]) * part.lift[k];
+        }
+        if ( part.lift || (deepest <= 0) ) continue;
+        // Nothing shows from under one that covers all four.
+        if ( least >= 0 ) {
+          for ( let c = 0; c < 4; c++ ) { heights[c] = heights[(4 * count) + c]; depths[c] = AROUND; }
+          count = 1;
+        }
+        else count++;
+      }
+
+      // Is what the sheet says right? Look at 16 spots.
+      for ( let c = 0; c < 4; c++ ) for ( let j = 0; j < 3; j++ ) own[j][c] = sheet[(4 * four[c]) + j];
+      let wrong = false;
+      used.fill(0, 0, count);
+      for ( let spot = 0; spot < 16; spot++ ) {
+        const u = (0.5 + (spot % 4)) / 4, v = (0.5 + (spot >> 2)) / 4;
+        let n = count - 1;
+        while ( n && (between(depths, 4 * n, u, v) < 0) ) n--;
+        used[n] = 1;
+        const is = between(own[between(own[2], 0, u, v) < 0 ? 1 : 0], 0, u, v), should = between(heights, 4 * n, u, v);
+        wrong ||= Math.abs(is - should) > 0.02 * (Math.abs(is) + Math.abs(should));
+      }
+      if ( !wrong || (places.length >= 65535) ) continue;
+
+      const place = new Float32Array(8 * LAYERS).fill(-AROUND);
+      const show = Array.from({ length: count }, (_, n) => count - 1 - n).filter(n => used[n]);
+      if ( show.length > LAYERS ) show.splice(LAYERS - 1, show.length - LAYERS);
+      for ( const [layer, n] of show.entries() ) {
+        for ( let c = 0; c < 4; c++ ) {
+          place[(8 * layer) + (2 * c)] = heights[(4 * n) + c];
+          place[(8 * layer) + (2 * c) + 1] = (layer === show.length - 1) ? AROUND : depths[(4 * n) + c];
+        }
+      }
+      places.push(place);
+      faces[(4 * i) + 2] = places.length & 255;
+      faces[(4 * i) + 3] = places.length >> 8;
+    }
+  }
+
+  // In the texture a layer is 2 by 2 numbers, and the layers of a place are below each other.
+  const across = 2 * PLACES, tall = 2 * LAYERS * Math.max(1, Math.ceil(places.length / PLACES)), numbers = new Float32Array(2 * across * tall);
+  for ( const [n, place] of places.entries() ) {
+    const start = 2 * ((2 * LAYERS * Math.floor(n / PLACES) * across) + (2 * (n % PLACES)));
+    for ( let j = 0; j < 2 * LAYERS; j++ ) numbers.set(place.subarray(4 * j, 4 * (j + 1)), start + (2 * j * across));
+  }
+  return { numbers, cols: across, rows: tall };
 }
 
 /**
@@ -598,6 +699,21 @@ export function greyHeights(pixels, black, white) {
     const bright = ((0.2126 * pixels[4 * i]) + (0.7152 * pixels[(4 * i) + 1]) + (0.0722 * pixels[(4 * i) + 2])) / 255;
     return black + ((white - black) * bright);
   });
+}
+
+/**
+ * The sheet of heights for the graphics card. There the fourth value of the cells around a place with layers is below 0, so that
+ * whoever reads the sheet knows where to look for those: minus what it was, or minus 1/1024 if it was 0.
+ * @param {ReturnType<typeof mapHeights>} field
+ * @returns {Uint16Array}    As from toHalfFloats
+ */
+export function sheetForCard({ sheet, faces, cols }) {
+  const halves = toHalfFloats(sheet);
+  for ( let i = 0; i < faces.length; i += 4 ) {
+    if ( !faces[i + 2] && !faces[i + 3] ) continue;
+    for ( const at of [i, i + 4, i + (4 * cols), i + (4 * cols) + 4] ) halves[at + 3] = 0x8000 | Math.max(0x1400, halves[at + 3]);
+  }
+  return halves;
 }
 
 /** Pack numbers into half floats, the smallest kind that every graphics card can blend between. */

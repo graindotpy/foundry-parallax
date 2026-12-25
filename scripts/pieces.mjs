@@ -4,7 +4,7 @@
  * Only how a picture is drawn changes. Tiles keep their place, size and settings, so walls, tokens, the grid, light and
  * selecting a tile all work as if everything were flat.
  */
-import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
+import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats } from "./heights.mjs";
 import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { PAINT_FRAGMENTS, PAINT_VERTEX, makeReliefShader } from "./shader.mjs";
 import { clearSight, shapeSight } from "./sight.mjs";
@@ -200,9 +200,10 @@ function makeField() {
   field = {
     ...map, source, near,
     sheet: null, // It is on the graphics card from here on, and takes up to 40 MB.
-    heights: numbersTexture(map.sheet, map.cols, map.rows, RGBA, LINEAR),
+    heights: numbersTexture(sheetForCard(map), map.cols, map.rows, RGBA, LINEAR),
     nearby: numbersTexture(near.range, near.cols, near.rows, RG, NEAREST),
-    faces: numbersTexture(map.faces, map.cols, map.rows, RGBA, LINEAR)
+    faces: numbersTexture(map.faces, map.cols, map.rows, RGBA, LINEAR),
+    layers: numbersTexture(map.layers.numbers, map.layers.cols, map.layers.rows, RG, LINEAR)
   };
 }
 
@@ -215,7 +216,7 @@ function sightWalls() {
 }
 
 function clearField() {
-  if ( field ) for ( const name of ["heights", "nearby", "faces"] ) field[name].destroy(true);
+  if ( field ) for ( const name of ["heights", "nearby", "faces", "layers"] ) field[name].destroy(true);
   field = null;
 }
 
@@ -263,7 +264,7 @@ function paintSides(mesh, relief) {
   for ( const [i, painter] of painters.entries() ) {
     Object.assign(painter.shader.uniforms, {
       sampler: i ? steps[i - 1] : texture, reliefArt: artIn(mesh), reliefSheet: sheet, reliefSides: sides,
-      reliefHeights: field.heights, reliefFaces: field.faces
+      reliefHeights: field.heights, reliefFaces: field.faces, reliefLayers: field.layers
     });
     canvas.app.renderer.render(painter, { renderTexture: steps[i], clear: true });
   }
@@ -341,11 +342,12 @@ function place(mesh, uniforms) {
   const { left, top, right, bottom } = canvas.dimensions.sceneRect;
   const clip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty] : undefined;
   Object.assign(uniforms, shaderValues(relief.piece, mesh.vertexData, currentView(mesh), clip));
-  const { WHITE } = PIXI.Texture, { nearby, faces } = relief.piece.follows ? field : { nearby: WHITE, faces: WHITE };
+  const { WHITE } = PIXI.Texture, { nearby, faces, layers } = relief.piece.follows ? field : { nearby: WHITE, faces: WHITE, layers: WHITE };
   uniforms.reliefArt = artIn(mesh);
   uniforms.reliefHeights = relief.heights;
   uniforms.reliefNear = nearby;
   uniforms.reliefFaces = faces;
+  uniforms.reliefLayers = layers;
   uniforms.reliefPaint = relief.paint ?? WHITE;
 }
 
