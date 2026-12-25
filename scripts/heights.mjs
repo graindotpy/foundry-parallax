@@ -435,8 +435,8 @@ const STOUT = 0.28;
 const TWO_SIDES = 0.07;
 
 /**
- * How near to its ends a wall can look thicker than it is, because of the corner with the next one, in squares. That is for a
- * right angle or a wider one: at a sharper corner the two are one for longer.
+ * How near to its ends, or to where another one crosses it, a wall can look thicker than it is, because the two are one there, in
+ * squares. That is for a right angle or a wider one: at a sharper corner they are one for longer.
  */
 const CORNER = 0.25;
 

@@ -215,12 +215,12 @@ export const LOOK = `
     highp float height = (cell.b < 0.0) ? cell.g : cell.r;
     if ( height <= 0.0 ) return 0.0;
     highp vec2 here = sightOf(at);
-    if ( here.y < 1.1 * height ) return here.x;
+    if ( here.y < 1.01 * height ) return here.x;
     // Beside something higher the cells are about that. A little further away from it they are about what is seen here. If that
     // is too narrow for this, it goes by the ground right under it, like all that isn't a wall.
     highp vec3 side = sideAt(at);
     highp vec2 next = sightOf(at + (inPicture() * (sign(side.z) * (2.3 - abs(side.z)) * side.xy)));
-    return (abs(next.y - height) < 0.1 * height) ? next.x : min(here.x, 0.999);
+    return (abs(next.y - height) < 0.01 * height) ? next.x : min(here.x, 0.999);
   }
 
   /**

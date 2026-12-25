@@ -931,15 +931,16 @@ try {
       check(`nor when the view is at ${view[0]}`, tops.every(top => Math.abs(top - floor) < 15), `${tops.join()}, floor ${floor}`);
     }
     // A Gamemaster sees both rooms. The top of the wall between them has the light from either, but its side only that of the room
-    // on the left, which it faces from here.
+    // on the left, which it faces from here. A crate at its other side, almost as high, has only that of the room on the right.
     const facing = [];
     for ( const at of [[7, 5], [15, 5]] ) {
-      await show(await night(at, { tokens: [] }));
+      await show(await night(at, { tokens: [], plan: { areas: [...setup.plan.areas, { name: "Crate", height: 29, box: [12.15, 8, 0.7, 0.6] }] } }));
       await look([5, 7.5, 20], { save: `9 walls, a light at ${at[0]}, for a Gamemaster` });
-      facing.push(await page.evaluate(() => [[12, 6, 30], [11.87, 6, 15]].map(spot => Math.max(...gspxTest.pixel(...spot)))));
+      facing.push(await page.evaluate(() => [[12, 6, 30], [11.87, 6, 15], [12.2, 8.3, 29], [12.23, 8.3, 29], [12.6, 8.3, 29]].map(spot => Math.max(...gspxTest.pixel(...spot)))));
     }
-    const [[top, side], [topNext, sideNext]] = facing;
+    const [[top, side, ...crate], [topNext, sideNext, ...crateNext]] = facing;
     check("the top of a wall has the light of both rooms, and its side that of the room it faces", (Math.min(top, topNext) > 200) && (sideNext < 0.7 * side), JSON.stringify(facing));
+    check("what stands right at a wall and is almost as high has the light of its own room", (Math.max(...crate) < 80) && (Math.min(...crateNext) > 200), JSON.stringify([crate, crateNext]));
     // Two walls at a sharp angle, with the lamp behind the one that goes down. Close to the corner, the floor in front of either
     // is past the other or right behind it. Neither gets any light from there.
     const sharp = [[[3.15, 3.15], [5.97, 3.15], [11.85, 6.09], [11.85, 11.85], [3.15, 11.85]], [[6.63, 3.15], [16.85, 3.15], [16.85, 11.85], [12.15, 11.85], [12.15, 5.91]]];

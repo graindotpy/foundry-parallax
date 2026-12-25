@@ -397,6 +397,17 @@ test("a thin wall isn't thick at a sharp corner", () => {
   }
 });
 
+test("a thin wall isn't thicker where others cross it", () => {
+  const posts = [2.5, 3, 3.5, 4], side = to => posts.flatMap(x => [[x - 0.15, 5 + (0.15 * to)], [x - 0.15, 5 + to], [x + 0.15, 5 + to], [x + 0.15, 5 + (0.15 * to)]]);
+  const outline = [[2, 4.85], ...side(-1), [4.5, 4.85], [4.5, 5.15], ...side(1).reverse(), [2, 5.15]];
+  const field = heightsOf([{ height: 20, outline }], 10, 10, { walls: [[2, 5, 4.5, 5], ...posts.map(x => [x, 4, x, 6])] });
+  for ( const at of [2.25, 2.75, 3.25, 3.75, 4.25] ) {
+    const { half, top } = wallAt(field, at, 5);
+    assert.equal(half, 0, `at ${at}`);
+    assert.ok(Math.max(top[0], top[1]) < 0.17, `at ${at} it goes ${top.slice(0, 2)} to its sides`);
+  }
+});
+
 test("walls are cut where others end or cross, and know how wide the corner is on either side", () => {
   const strip = [[2.9, 2.9, 5.2, 0.2], [5.9, 3, 0.2, 5]], walls = [[3, 3, 8, 3], [6, 3.02, 6, 8]];
   const joined = heightsOf([{ height: 20, box: strip }], 10, 10, { walls }), piece = (x, y) => { const { ends, from, to, corners } = wallAt(joined, x, y); return [ends, from, to, corners]; };
