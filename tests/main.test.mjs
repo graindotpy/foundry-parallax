@@ -37,15 +37,15 @@ class Scene {
   async updateEmbeddedDocuments(kind, changes) { return changes.map(({ _id, ...change }) => keep(this.tiles.get(_id), change)); }
 }
 
-const started = [], hooks = {}, module = {};
-globalThis.Hooks = { on: (name, run) => { (hooks[name] ??= []).push(run); }, once: (name, run) => started.push(run) };
+const hooks = {}, module = {}, listen = (name, run) => { (hooks[name] ??= []).push(run); };
+globalThis.Hooks = { on: listen, once: listen };
 globalThis.foundry = { documents: { Scene }, utils: { debounce: run => run } };
 globalThis.game = {
   modules: new Map([[MOD, module]]), settings: { register() {}, get: () => 100 },
   i18n: { localize, format: (key, data) => localize(key).replace(/\{(\w+)\}/g, (_, name) => data[name]) }
 };
 await import("../scripts/main.mjs");
-for ( const run of started ) run();
+for ( const run of hooks.init ) run();
 const { api } = module;
 
 const plan = {
