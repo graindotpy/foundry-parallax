@@ -366,7 +366,9 @@ function stepRise(edges, next, direction) {
   };
   const frontAt = lineOf(edges, 1), backAt = lineOf(edges, -1), nextAt = lineOf(next, 1);
   return (x, y) => {
-    const [side, up] = turn(x, y), front = frontAt(side, up), back = Math.min(backAt(side, up), nextAt(side, up));
+    const [side, up] = turn(x, y), covered = nextAt(side, up);
+    if ( up >= covered ) return 0; // The next step lies there.
+    const front = frontAt(side, up), back = Math.min(backAt(side, up), covered);
     return Math.max(0, Math.min(1, (back - up) / Math.max(0.001, back - front)));
   };
 }
@@ -475,7 +477,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     sheet[i + 2] = -AROUND;
   }
   const faces = new Uint8Array(sheet.length), sides = new Uint8Array(cols * rows), laid = [];
-  for ( let i = 0; i < faces.length; i += 4 ) faces[i] = faces[i + 1] = 128;
+  new Uint32Array(faces.buffer).fill(0x8080); // 128 and 128 for each cell: no arrow, see noteSide.
   const notes = { faces, tops: new Float32Array(cols * rows).fill(-Infinity), blend: BLEND * cells };
 
   const away = walls.length ? lineDistances(walls, cols, rows, cells) : null;
@@ -525,7 +527,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           const own = step ? step.back + (step.rise * rise[k]) : from + ((height - from) * (rise ? rise[k] : 1));
           if ( heights ) heights[k] = own;
           if ( deep < AROUND ) {
-            sides[i / 4]++;
+            sides[i / 4] = Math.min(2, sides[i / 4] + 1);
             noteSide(notes, i / 4, edges[nearest[k]], left + x + 0.5, top + y + 0.5, deep, own, under);
           }
           const beside = Math.abs(deep) < BESIDE;
@@ -555,7 +557,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
  * Find the places between four cells where the sheet is wrong, because a cell knows only one side, and describe the areas that
  * meet there one by one, from the top one down. The number of the place goes into the faces of its first cell.
  * @param {object} field
- * @param {Uint8Array} field.sides    How many outlines are near each cell
+ * @param {Uint8Array} field.sides    How many parts have their outline near each cell: 0, 1, or 2 for more
  * @param {object[]} field.laid       Each part of the areas in the order they lie on each other: where its cells are, how
  *   deep inside it they are, and its height there. Or the lift it gives to what lies underneath.
  * @returns {{numbers: Float32Array, cols: number, rows: number}}    Height and depth for each of four cells and each layer
@@ -566,9 +568,10 @@ function tellApart({ sheet, faces, cols, rows, sides, laid, floor }) {
   const between = (values, i, u, v) => (((values[i] * (1 - u)) + (values[i + 1] * u)) * (1 - v)) + (((values[i + 2] * (1 - u)) + (values[i + 3] * u)) * v);
   const own = [0, 1, 2].map(() => new Float32Array(4));
   for ( let y = 0; y < rows - 1; y++ ) {
+    if ( !sides.subarray(y * cols, (y + 2) * cols).includes(2) ) continue;
     const near = laid.filter(({ top, h }) => (y >= top - 1) && (y < top + h));
     for ( let x = 0, i = y * cols; x < cols - 1; x++, i++ ) {
-      if ( (sides[i] < 2) && (sides[i + 1] < 2) && (sides[i + cols] < 2) && (sides[i + cols + 1] < 2) ) continue;
+      if ( Math.max(sides[i], sides[i + 1], sides[i + cols], sides[i + cols + 1]) < 2 ) continue;
       const four = [i, i + 1, i + cols, i + cols + 1];
 
       // The areas here, from the bottom up.
