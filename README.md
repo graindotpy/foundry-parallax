@@ -175,7 +175,8 @@ used on it, and the tool lists what the plan would change there.
 
 `--shot` takes a picture with Chrome (`CHROME` can say where that is), 1500 by 1000 pixels. A view is
 `across,down,width` in squares, `heights` for the whole map with numbered squares, names and heights, or both, such as
-`9,12,5,heights`. Close up, tenths of squares are numbered.
+`9,12,5,heights`. Close up, tenths of squares are numbered. Three more numbers enlarge a part of a view, in which
+everything leans as it does in the whole of it: `24,15,26,16.4,14.6,5` is the 5 squares around 16.4, 14.6.
 
 ## Outline tool
 

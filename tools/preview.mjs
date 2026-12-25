@@ -94,7 +94,8 @@ export function makePage(plan, pictures) {
 /**
  * Take a picture of the page with the Chrome on this computer.
  * @param {string} page
- * @param {string} look    The view: "heights", or "across,down,width" in squares, or both: "9,12,20,heights"
+ * @param {string} look    The view: "heights", or "across,down,width" in squares, or both: "9,12,20,heights". Three more
+ *                         numbers enlarge a part of it: "9,12,20,2,3,4"
  * @param {string} file
  */
 function takePicture(page, look, file) {

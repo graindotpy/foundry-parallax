@@ -20,6 +20,9 @@ const gl = map.getContext("webgl2", { alpha: false });
 
 /** What is on screen: the spot in the middle and how many squares there are from side to side. */
 const view = { x: ACROSS / 2, y: DOWN / 2, across: Math.min(ACROSS, 24) };
+
+/** For a close-up: the view that it is a part of, so that everything leans as it does there. */
+let within = null;
 let show = "parallax", strength = 1, touched = false, changed = true;
 
 /* -------------------------------------------- */
@@ -161,9 +164,9 @@ function onScreen(x, y) {
 }
 
 function draw(program, layers) {
-  const { width, height } = map;
+  const { width, height } = map, whole = within ?? view, screen = whole.across / view.across, [x, y] = onScreen(whole.x, whole.y);
   const looking = {
-    x: width / 2, y: height / 2, width, height, unit: width / view.across / plan.square, strength: (show === "parallax") ? strength : 0
+    x, y, width: width * screen, height: height * screen, unit: width / view.across / plan.square, strength: (show === "parallax") ? strength : 0
   };
   const clip = [...onScreen(0, 0), ...onScreen(ACROSS, DOWN)];
   gl.viewport(0, 0, width, height);
@@ -314,13 +317,16 @@ function start() {
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
   // The address can ask for one view, to take a picture of: a spot and the squares from side to side (or else the
-  // whole map), and what to show, such as ?look=9,12,20 or ?look=heights or ?look=9,12,20,heights.
+  // whole map), and what to show, such as ?look=9,12,20 or ?look=heights or ?look=9,12,20,heights. Another spot and
+  // number of squares make it a close-up of that part of the view: ?look=9,12,20,2,3,4.
   const look = new URLSearchParams(location.search).get("look")?.split(",");
   document.body.classList.toggle("bare", !!look);
   touched = !!look;
   choose(look?.find(part => ["flat", "heights"].includes(part)) ?? "parallax");
-  const [x, y, across] = (look ?? []).map(Number), whole = look && !across;
-  if ( across ) move(x, y, across);
+  const [x, y, across, nearX, nearY, nearAcross] = (look ?? []).map(Number), whole = look && !across;
+  if ( nearAcross ) within = { x, y, across };
+  if ( nearAcross ) Object.assign(view, { x: nearX, y: nearY, across: nearAcross });
+  else if ( across ) move(x, y, across);
 
   const fit = () => {
     for ( const canvas of [map, labels] ) {
