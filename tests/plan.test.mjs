@@ -196,7 +196,7 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ areas: [pit, pit] }), ["SameName"]);
   assert.deepEqual(problems({ areas: [{ ...pit, heigth: 5 }] }), ["Unknown"]);
   assert.deepEqual(problems({ areas: [{ ...pit, height: "40 ft" }] }), ["Number"]);
-  assert.deepEqual(problems({ areas: [{ name: "Pit", outline: pit.outline }] }), ["NoHeight"]);
+  assert.deepEqual([undefined, null].flatMap(height => problems({ areas: [{ ...pit, height }] })), ["NoHeight", "NoHeight"]);
   assert.deepEqual(problems({ areas: [{ ...pit, shape: "round" }] }), ["Shape"]);
   assert.deepEqual(problems({ areas: [{ ...pit, slope: 2 }] }), ["NotForShape"]);
   assert.deepEqual(problems({ areas: [{ name: "Pit", height: 5 }] }), ["NoOutline"]);
@@ -204,7 +204,7 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [1, 1, 0], box: [1, 1, 2] }] }), ["Bad.circle", "Bad.box"]);
   assert.deepEqual(problems({ areas: [{ name: "Pit", remove: true }] }), ["NoSuchArea"]);
   assert.deepEqual(problems({ tiles: [{ tile: "chain.webp", shape: "level", height: 5 }] }), ["NoSuchTile"]);
-  assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "level" }] }), ["NoHeight"]);
+  assert.deepEqual([undefined, null].flatMap(height => problems({ tiles: [{ tile: "t1", shape: "level", height }] })), ["NoHeight", "NoHeight"]);
   assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "auto", slope: 1 }] }), ["NotForShape"]);
 });
 

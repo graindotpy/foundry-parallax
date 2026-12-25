@@ -393,7 +393,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
     const area = { shape: "level", ...Object.fromEntries(kept), ...given };
     checkShape(given, area.shape, AREA_SHAPES, name, problem);
     if ( !AREA_SHAPES.includes(area.shape) ) continue;
-    if ( !isNumber(area.height) && !("height" in given) ) problem("NoHeight", { item: name });
+    if ( [undefined, null].includes(area.height) ) problem("NoHeight", { item: name });
     for ( const key of OUTLINES ) {
       if ( given[key] && !many(given[key], OUTLINE_TESTS[key]) ) problem(`Bad.${key}`, { item: name });
     }
@@ -432,7 +432,7 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
       const next = { ...planned.get(tile), ...settings };
       planned.set(tile, next);
       checkShape(settings, next.shape, TILE_SHAPES, wanted, problem);
-      if ( STANDING_SHAPES.includes(next.shape) && !isNumber(next.height) && !("height" in settings) ) problem("NoHeight", { item: wanted });
+      if ( STANDING_SHAPES.includes(next.shape) && [undefined, null].includes(next.height) ) problem("NoHeight", { item: wanted });
     }
   }
   if ( problems.length ) throw new PlanError(problems);
