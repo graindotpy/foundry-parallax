@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
+  besideDoor, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet,
   rootedRise, splitParts, tileRise, toHalfFloats
 } from "../scripts/heights.mjs";
 
@@ -200,6 +200,32 @@ test("what lies on top of a raised wall is no wall, and walls go by the place of
   const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
   near(reachAt(field, 5, 2), 0.3, 0.04);
   assert.equal(reachAt(field, 5, 4), 0);
+});
+
+test("a door finds the raised walls that it stands between, and the lower one counts", () => {
+  // A wall from left to right along y = 5 with a doorway from 4 to 6.
+  const beside = (areas, door = [4, 5, 6, 5], lines = [[0, 5, 4, 5], [4, 5, 6, 5], [6, 5, 10, 5]]) => besideDoor(heightsOf(areas, 10, 10, { walls: lines }), door);
+  const left = { height: 20, box: [0, 4.9, 4, 0.2] }, right = { name: "B", height: 30, box: [6, 4.9, 4, 0.2] };
+  assert.deepEqual(beside([left, right]), { floor: 0, wall: 20 });
+  assert.deepEqual(beside([left, right], [6, 5, 4, 5]), { floor: 0, wall: 20 }, "drawn the other way round");
+  assert.deepEqual(beside([{ ...left, box: [0, 4.9, 3.6, 0.2] }, right]), { floor: 0, wall: 20 }, "with a little wall left flat");
+  assert.deepEqual(beside([left]), { floor: 0, wall: 0 }, "a raised wall at one end only");
+  assert.deepEqual(beside([]), { floor: 0, wall: 0 });
+  assert.deepEqual(beside([{ height: 10, box: [0, 5, 10, 5] }]), { floor: 0, wall: 0 }, "a platform along it is no wall");
+  assert.deepEqual(beside([left, right], [4, 5, 4, 5]), { floor: 0, wall: 0 }, "no length");
+  assert.deepEqual(beside([left, right], [14, 5, 16, 5]), { floor: 0, wall: 0 }, "off the map");
+  const slanted = { height: 20, outline: [[[1.9, 2.1], [2.1, 1.9], [4.1, 3.9], [3.9, 4.1]], [[5.9, 6.1], [6.1, 5.9], [8.1, 7.9], [7.9, 8.1]]] };
+  assert.deepEqual(beside([slanted], [4, 4, 6, 6], [[2, 2, 4, 4], [6, 6, 8, 8]]), { floor: 0, wall: 20 }, "at a slant");
+});
+
+test("a door stands on the floor that is under it", () => {
+  const walls = [{ height: 20, box: [0, 4.9, 4, 0.2] }, { name: "B", height: 20, box: [6, 4.9, 4, 0.2] }];
+  const floor = (...areas) => besideDoor(heightsOf([...areas, ...walls], 10, 10, { walls: [[0, 5, 10, 5]] }), [4, 5, 6, 5]).floor;
+  assert.equal(floor({ height: 5, box: [3, 3, 4, 4] }), 5, "in the middle of a platform");
+  assert.equal(floor({ height: 5, box: [3, 5, 4, 4] }), 0, "on its edge");
+  assert.equal(floor({ height: -30, box: [3, 2, 4, 3] }), 0, "on the edge of a pit");
+  assert.equal(floor({ height: 20, box: [4.9, 4.9, 0.2, 0.2] }), 0, "around a post");
+  assert.equal(floor({ height: 20, box: [4, 4.9, 2, 0.2] }), 20, "on a wall that goes on across the doorway");
 });
 
 test("positions can be measured from somewhere else, and a sheet of heights can lie underneath", () => {
