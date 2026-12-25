@@ -208,6 +208,12 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ tiles: [{ tile: "t1", shape: "auto", slope: 1 }] }), ["NotForShape"]);
 });
 
+test("a setting that a shape has no use for is refused with the shapes that do, of those that the thing can have", () => {
+  const shapes = plan => { try { changePlan(makeScene(), map, plan); } catch ( { problems } ) { return problems[0].data.shapes.split(", "); } };
+  assert.deepEqual(shapes({ areas: [{ ...pit, direction: 90 }] }), ["leaning", "stairs"]);
+  assert.deepEqual(shapes({ tiles: [{ tile: "t1", shape: "level", height: 5, direction: 90 }] }), ["leaning"]);
+});
+
 test("positions in pixels are caught, and an area may run off the map's edge", () => {
   assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [900, 700, 50] }] }), ["OffTheMap"]);
   assert.deepEqual(problems({ areas: [{ name: "A", height: 5, circle: [-1, 3, 2] }] }), []);

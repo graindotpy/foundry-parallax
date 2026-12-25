@@ -318,7 +318,7 @@ function checkShape(given, shape, shapes, item, problem) {
     if ( [undefined, null].includes(given[key]) ) continue;
     if ( !isNumber(given[key]) ) problem("Number", { item, key, value: JSON.stringify(given[key]) });
     else if ( (key !== "height") && !EXTRAS[shape]?.includes(key) ) {
-      problem("NotForShape", { item, key, shape, shapes: AREA_SHAPES.filter(s => EXTRAS[s].includes(key)).join(", ") });
+      problem("NotForShape", { item, key, shape, shapes: shapes.filter(s => EXTRAS[s]?.includes(key)).join(", ") });
     }
   }
 }
