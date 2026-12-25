@@ -256,13 +256,13 @@ test("what lies on top of a raised wall is no wall, and walls go by the place of
   assert.equal(reachAt(field, 5, 4), 0);
 });
 
-test("only walls beside something raised with sheer sides count, and the others make no difference to the sheet", () => {
+test("only walls beside something raised count, and the others make no difference to the sheet", () => {
   const areas = [{ height: 20, box: [4, 0, 0.2, 6] }, { height: 20, circle: [8, 2, 0.4] }, { height: 5, box: [0, 8, 9, 4] }, { height: -20, box: [0, 0, 1, 1] }, { shape: "rooted", height: 40, circle: [1, 5, 1] }]
     .map(area => readArea({ name: "A", ...area }));
-  const along = [5.1, 1, 5.1, 7], across = [-9, 4, 19, 4], byPillar = [8.5, 3, 9.5, 3], onPlatform = [4, 11, 5, 11];
-  const walls = [along, across, byPillar, onPlatform], others = [[1, 1, 2, 1], [2, 6, 1.5, 7], [8, 6, 12, 6], [12, 0, 12, 12]];
+  const along = [5.1, 1, 5.1, 7], across = [-9, 4, 19, 4], byPillar = [8.5, 3, 9.5, 3], onPlatform = [4, 11, 5, 11], onRock = [2, 6, 1.5, 7];
+  const walls = [along, across, byPillar, onPlatform, onRock], others = [[1, 1, 2, 1], [8, 6, 12, 6], [12, 0, 12, 12]];
   assert.deepEqual(wallsBeside([...others, ...walls], areas, [1, 1]), walls);
-  assert.deepEqual(wallsBeside([...others, ...walls], areas.slice(3), [1, 1]), []);
+  assert.deepEqual(wallsBeside([...others, ...walls], [areas[3]], [1, 1]), [], "a pit isn't raised");
   const sheetWith = walls => mapHeights({ across: 14, down: 14, areas, origin: [1, 1], walls }).sheet;
   assert.deepEqual(sheetWith(walls), sheetWith([...others, ...walls]));
 });
