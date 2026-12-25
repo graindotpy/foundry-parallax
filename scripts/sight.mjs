@@ -127,6 +127,8 @@ function makeGuideClass() {
 
     clearColor = [0, 0, 0, 0];
 
+    autoRender = false; // Only when something has changed: see render.
+
     /** Fills in the shader's values. Returns them as text, to tell whether anything has changed. */
     fill = null;
 
@@ -218,7 +220,7 @@ export function shapeSight(field, currentView) {
     const corners = [left, top, left + width, top, left + width, top + height, left, top + height];
     const values = shaderValues(piece, corners, view, [left, top, left + width, top + height]);
     Object.assign(shader.uniforms, values, { guideMap: [left, top, width, height], guideSquare: size * a });
-    return JSON.stringify(values);
+    return JSON.stringify([values, canvas.app.renderer.CONTEXT_UID]); // A lost picture has to be drawn again too.
   };
 
   const { width, height } = canvas.app.renderer.screen;
