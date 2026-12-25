@@ -88,6 +88,17 @@ test("a plan that can't be saved as a whole changes nothing", async () => {
   }
 });
 
+test("a wall that changes on screen has the heights worked out again, but not a door that only opens or closes", () => {
+  let times = 0;
+  globalThis.canvas = { get ready() { times++; return false; } };
+  const change = (kind, changes, isView = true) => { times = 0; for ( const run of hooks[`${kind}Wall`] ) run({ parent: { isView } }, changes, {}, "user"); return times; };
+  assert.deepEqual([{ ds: 1, _id: "door" }, { ds: 0, _id: "door" }, { ds: 2 }].map(changes => change("update", changes)), [0, 0, 0], "open, closed and locked");
+  const others = [{ c: [0, 0, 1, 1] }, { sight: 0 }, { door: 1 }, { animation: { texture: "door.webp" } }, { ds: 1, c: [0, 0, 1, 1] }];
+  assert.deepEqual(others.map(changes => change("update", { _id: "door", ...changes })), [1, 1, 1, 1, 1]);
+  assert.deepEqual(["create", "delete"].map(kind => change(kind, {})), [1, 1]);
+  assert.equal(change("update", { c: [0, 0, 1, 1] }, false), 0, "another scene");
+});
+
 test("the heights view is drawn again when a tile on screen is made, moved or deleted", () => {
   let drawn = 0;
   Object.assign(globalThis, {
