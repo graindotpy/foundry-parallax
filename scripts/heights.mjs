@@ -225,9 +225,14 @@ const BLEND = 0.6;
  */
 function edgesOf(rings) {
   return rings.flatMap((ring, hole) => {
+    // Where a rounded ring closes, it can go back for less than half a cell. That bit would face the wrong way.
+    const points = ring.filter(([x, y], i) => {
+      const [x1, y1] = ring.at(i - 1), [x2, y2] = ring[(i + 1) % ring.length], before = Math.hypot(x - x1, y - y1);
+      return (before > 0.5) || (((x - x1) * (x2 - x)) + ((y - y1) * (y2 - y)) >= -0.5 * before * Math.hypot(x2 - x, y2 - y));
+    });
     let area = 0;
-    let edges = ring.map(([x1, y1], i) => {
-      const [x2, y2] = ring[(i + 1) % ring.length], length = Math.hypot(x2 - x1, y2 - y1);
+    let edges = points.map(([x1, y1], i) => {
+      const [x2, y2] = points[(i + 1) % points.length], length = Math.hypot(x2 - x1, y2 - y1);
       area += (x1 * y2) - (x2 * y1);
       return { x1, y1, x2, y2, length, inwards: [(y1 - y2) / length, (x2 - x1) / length] };
     });

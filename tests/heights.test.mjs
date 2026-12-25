@@ -236,6 +236,11 @@ test("a step falls to its own back if the next one starts further on, and has a 
   assert.ok(jagged.sheet.every(value => Number.isFinite(value) && (value >= -3) && (value <= 6)));
 });
 
+test("a rounded outline that goes back by a hair where it closes leaves no groove in a step", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 6, outline: [[5.01, 8], [8, 8], [8, 2], [2, 2], [2, 8], [5.02, 8]] }]);
+  for ( const y of [7.9, 5, 2.1] ) near(at(5.015, y), at(4, y), 0.01, `at ${y}`);
+});
+
 /** The sheer side near a spot, as its cell knows it: the way into the thing it belongs to, in degrees (0 is right, 90 down), and how deep in it the cell is. */
 function sideNear({ faces, cols, cells }, x, y) {
   const i = 4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells)), [across, down] = [(faces[i] - 128) / 127, (faces[i + 1] - 128) / 127];
