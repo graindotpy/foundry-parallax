@@ -4,7 +4,6 @@
  * Foundry draws a door that has a picture itself, and swings, slides or lifts it when the door is opened. Here that picture
  * gets a height to go with the walls beside it. The icon to click stays where it is, at the foot of the door.
  */
-import { PAST_WALL } from "./heights.mjs";
 import { LOOK, VERTEX } from "./shader.mjs";
 
 /** How high a door is between the walls that it hangs in: a little lower, so that it can slide into them. */
@@ -12,6 +11,9 @@ const SHARE = 0.8;
 
 /** How bright a door still is when it has gone up or down. Foundry makes it darker along the way, which tells how far it is. */
 const DARKEST = Object.freeze({ ascend: 2 / 15, descend: 0.4 });
+
+/** How far past a door to look for the floor beside it, in squares. Light stops a little before the line that blocks it. */
+const PAST_DOOR = 0.2;
 
 /**
  * From where to where a door stands when it is closed.
@@ -111,7 +113,7 @@ export function onGuide(door, place) {
   geometry ??= new PIXI.Geometry().addAttribute("aVertexPosition", [0, 0, 1, 0, 1, 1, 0, 1], 2).addIndex([0, 1, 2, 0, 2, 3]);
   const mesh = new PIXI.Mesh(geometry, PIXI.Shader.from(GUIDE_VERTEX, GUIDE_FRAGMENT));
   mesh.state.blend = false;
-  const reach = halfThickness(door) + PAST_WALL;
+  const reach = halfThickness(door) + PAST_DOOR;
   const fill = () => {
     mesh.visible = !door.destroyed && isNearScreen(door);
     if ( !mesh.visible ) return "";

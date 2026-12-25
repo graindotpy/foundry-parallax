@@ -313,7 +313,7 @@ const ROUND_CORNER = 1.5 * WALL_REACH;
 const TOUCHES = 0.1;
 
 /** How much further than the wall to look for what is seen and lit beside it. Light stops a little before a wall. */
-export const PAST_WALL = 0.2;
+const PAST_WALL = 0.2;
 
 /** How far each cell of a map is from the nearest of these lines, in squares, up to a little over WALL_REACH. */
 function lineDistances(lines, cols, rows, cells) {
