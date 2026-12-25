@@ -93,7 +93,8 @@ pictures.
   doors, and the wall right around them, on the ground. Where a raised part runs along a wall that blocks sight, and is
   nowhere thicker than a square from it, it counts as a wall: players see it, and light falls on it, as on the floor
   right beside it. A stretch without such a wall is drawn like any raised part. A bigger raised thing with such a wall
-  along its edge shows its sides only to a Gamemaster.
+  along its edge shows its sides only to a Gamemaster, but a thin wall that starts at it is seen from end to end. What
+  stands within a square of such a wall, such as a pillar, can lean over it: that is seen and lit like the ground under it.
 - **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
   floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
   them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.
@@ -231,11 +232,17 @@ else the size has to come from the picture. Positions match a picture of the who
   is.
 - Foundry hides what lies past a wall that blocks sight, and such a wall is mostly drawn along the middle of a painted
   one. So `scripts/sight.mjs` draws a guide the size of the screen, which says for each pixel with a raised wall on it
-  where that bit of wall is on the ground. Filters on the vision mask, the explored fog and the light use it to give
-  such a pixel the brightest of what is around that spot. Light only counts where it can be seen, so that a lamp next
-  door doesn't show. The colour of a lamp goes by how bright the picture under it is, so it is worked out again for the
-  wall's own paint. What tokens can see and the saved fog don't change. A scene without raised walls has no guide or
-  filters.
+  where that bit of wall is on the ground, and which of the scene's walls runs along it. Filters on the vision mask, the
+  explored fog and the light then look at the floor right beside that wall: at three spots on either side of it, and past
+  both ends of a thick wall or a pillar. All pixels across a wall look at the same spots, so what is seen of its top ends
+  straight across it.
+  - A top is seen when one of the spots is. It is lit like the brighter side, and where both sides are about as bright, it
+    goes over from one into the other. Light only counts where it can be seen, so that a lamp next door doesn't show.
+  - The colour of a lamp, or of a token's sight, goes by how bright the picture under it is, so it is worked out again for
+    the wall's own paint. In some places Foundry also draws the picture itself anew: in the light of a lamp, for darkvision
+    or when the lamp changes its luminosity, contrast and the like, and as a token sees it that has a colour of its own. A
+    wall gets its own picture there, as much brighter or darker as the floor beside it.
+  - What tokens can see and the saved fog don't change. A scene without raised walls has no guide or filters.
 - Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
   smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,
