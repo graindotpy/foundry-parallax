@@ -579,6 +579,22 @@ try {
     await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
     await page.waitForTimeout(300);
     check("the API switches it too, and the button follows", (on === "true") && ((await page.getAttribute(button, "aria-pressed")) === "false"), `${on}, then ${await page.getAttribute(button, "aria-pressed")}`);
+
+    // A quarter turn puts the top side of this tile on the right.
+    await show(await makeScene("Turned", PICTURES.floor, {
+      tiles: [{ src: PICTURES.spire, at: [8, 7, 4, 1], rotation: 90 }], plan: { tiles: [{ tile: "spire.png", shape: "level", height: 10 }] }
+    }));
+    await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(), MOD);
+    await page.waitForTimeout(300);
+    await saveShot("7 heights view, a turned tile");
+    const turned = await page.evaluate(() => {
+      const find = o => (o.text?.startsWith?.("spire.png") ? o : o.children?.map(find).find(Boolean));
+      const { sceneX, sceneY, size } = canvas.dimensions, name = find(canvas.interface), drawn = name.parent.children;
+      const box = drawn[drawn.indexOf(name) - 1].getLocalBounds();
+      return [name.x, name.y, box.left, box.top, box.right, box.bottom].map((value, i) => Math.round(((value - (i % 2 ? sceneY : sceneX)) / size) * 10) / 10);
+    });
+    check("a turned tile's name and box are turned with it", turned.join() === "10.5,7.5,9.5,5.5,10.5,9.5", turned.join());
+    await page.evaluate(MOD => game.modules.get(MOD).api.showHeights(false), MOD);
     await page.evaluate(() => canvas.tokens.activate());
   });
 

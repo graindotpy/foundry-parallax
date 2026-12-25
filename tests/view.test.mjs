@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  LEAN, coveredArea, followingPiece, fromPicture, leanPerUnit, liesOnMap, openSides, shaderValues, standingPiece, toPicture
+  LEAN, cornersOf, coveredArea, followingPiece, fromPicture, leanPerUnit, liesOnMap, openSides, shaderValues, standingPiece, toPicture
 } from "../scripts/view.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
@@ -63,6 +63,12 @@ test("places in a turned picture go there and back", () => {
   const [x, y] = fromPicture(corners, ...toPicture(corners, 90, 210));
   near(x, 90, 1e-9); near(y, 210, 1e-9);
   assert.deepEqual(toPicture([5, 5, 5, 5, 5, 5, 5, 5], 7, 7), [0, 0]);
+});
+
+test("a turned tile has its corners around its middle, in the order of its picture", () => {
+  assert.deepEqual(cornersOf([2, 4, 6, 2]), [2, 4, 8, 4, 8, 6, 2, 6]);
+  // A quarter turn clockwise puts its top left corner at the top right.
+  cornersOf([2, 4, 6, 2], 90).forEach((value, i) => near(value, [6, 2, 6, 8, 4, 8, 4, 2][i], 1e-9));
 });
 
 test("the covered area grows on both sides of the middle of the screen", () => {

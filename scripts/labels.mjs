@@ -5,6 +5,7 @@
 import { labelSpot } from "./heights.mjs";
 import { MOD, fileName, liesOnFloor, readTile, tileBox } from "./plan.mjs";
 import { sceneSettings, setFlat } from "./pieces.mjs";
+import { cornersOf } from "./view.mjs";
 
 const RAISED = 0xff9d2e, LOWERED = 0x3aa0ff;
 
@@ -41,9 +42,9 @@ export function drawLabels() {
   for ( const { document: tile } of canvas.tiles.placeables ) {
     const settings = readTile(tile.flags[MOD], !liesOnFloor(tile, canvas.scene));
     if ( !settings || (settings.shape === "auto") ) continue;
-    const { x, y, width, height } = tileBox(tile);
-    outline([[[0, 0], [width, 0], [width, height], [0, height]].map(([dx, dy]) => new PIXI.Point(x + dx, y + dy))], settings.height, 0);
-    text(fileName(tile.texture.src), settings.height, new PIXI.Point(x + (width / 2), y));
+    const { x, y, width, height } = tileBox(tile), corners = cornersOf([x, y, width, height], tile.rotation);
+    outline([[0, 2, 4, 6].map(i => new PIXI.Point(corners[i], corners[i + 1]))], settings.height, 0);
+    text(fileName(tile.texture.src), settings.height, new PIXI.Point((corners[0] + corners[2]) / 2, (corners[1] + corners[3]) / 2));
   }
   if ( backdrop ) text(game.i18n.localize("GSPX.Backdrop.Label"), backdrop, new PIXI.Point(sceneX + (size * 2), sceneY + size));
 }

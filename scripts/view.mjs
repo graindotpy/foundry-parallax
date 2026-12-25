@@ -78,6 +78,20 @@ export function fromPicture(corners, u, v) {
 }
 
 /**
+ * The corners of a tile, as for toPicture.
+ * @param {[number, number, number, number]} box    Its left, its top and its size, before it is turned
+ * @param {number} [rotation]                       How far it is turned around its middle, in degrees
+ * @returns {number[]}
+ */
+export function cornersOf([x, y, width, height], rotation = 0) {
+  const turn = (rotation * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([h, v]) => {
+    const dx = (h * width) / 2, dy = (v * height) / 2;
+    return [x + (width / 2) + (dx * cos) - (dy * sin), y + (height / 2) + (dx * sin) + (dy * cos)];
+  });
+}
+
+/**
  * The part of the ground that a leaning picture can cover, in the picture's own coordinates.
  * @param {[number, number]} centre   The middle of the screen, inside the picture
  * @param {number} low                The lean of the picture's lowest part

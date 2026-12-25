@@ -5,7 +5,7 @@
 import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
-import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
+import { LEAN, cornersOf, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const TILE_CELLS = 512;
@@ -99,15 +99,6 @@ function findPictures() {
     const { naturalWidth: width, naturalHeight: height } = image, scale = most / Math.max(width, height);
     return [image.dataset.name, resize(image, Math.floor(width * Math.min(1, scale)), Math.floor(height * Math.min(1, scale)))];
   }));
-}
-
-/** The corners of a tile, in squares: top left, top right, bottom right, bottom left. */
-function cornersOf([x, y, width, height], rotation = 0) {
-  const turn = (rotation * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
-  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([h, v]) => {
-    const dx = (h * width) / 2, dy = (v * height) / 2;
-    return [x + (width / 2) + (dx * cos) - (dy * sin), y + (height / 2) + (dx * sin) + (dy * cos)];
-  });
 }
 
 /** Get everything ready to draw, from the bottom up. */
