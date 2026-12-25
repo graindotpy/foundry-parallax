@@ -443,6 +443,33 @@ const GOES_ON = 2.9;
 /** The most pieces of walls that can be told apart. Their numbers are kept as half floats, which are exact up to here. */
 const MOST_WALLS = 2048;
 
+/** The rows of wallTable: what the sight filter (sight.mjs) reads about each piece of a wall. See wallCells and joinTops. */
+export const WALL_ROWS = Object.freeze(["ends", "thick", "corners", "top", "first", "last"]);
+
+/** The most other pieces that it goes by where walls meet: they are in one pixel of a row. */
+const MOST_OTHERS = 4;
+
+/**
+ * For each of these lines, the numbers of the ones that can touch it. It is one of them too.
+ * @param {number[][]} lines    Across and down of both ends of each, in squares
+ */
+function closeTo(lines) {
+  const cells = new Map(), size = 2, cell = value => Math.floor(value / size);
+  const places = lines.map(([x1, y1, x2, y2]) => {
+    // In each row of cells only the part of the line that is there, or a long one that slants would be in very many far from it.
+    const list = [], across = down => x1 + ((x2 - x1) * Math.min(1, Math.max(0, (down - y1) / ((y2 - y1) || 1e-9))));
+    for ( let y = cell(Math.min(y1, y2) - MEETS); y <= cell(Math.max(y1, y2) + MEETS); y++ ) {
+      const from = across((y * size) - MEETS), to = across(((y + 1) * size) + MEETS);
+      for ( let x = cell(Math.min(from, to) - MEETS); x <= cell(Math.max(from, to) + MEETS); x++ ) list.push(`${x},${y}`);
+    }
+    return list;
+  });
+  for ( const [n, list] of places.entries() ) {
+    for ( const place of list ) cells.has(place) ? cells.get(place).push(n) : cells.set(place, [n]);
+  }
+  return places.map(list => [...new Set(list.flatMap(place => cells.get(place)))]);
+}
+
 /**
  * How far each cell of a map is from the nearest of these lines, in squares, up to a little over WALL_REACH, and which one that
  * is. Where two of them meet, the first one counts for the cells that are as near to both.
@@ -466,14 +493,15 @@ function nearestLines(lines, cols, rows, cells) {
 /**
  * Cut walls where others end at them or cross them. Then each of the pieces has one room on either side of it.
  * @param {number[][]} walls    Across and down of both ends of each wall, in squares
- * @returns {{wall: number[], line: number[], from: number, to: number, corners: number[]}[]}    Each piece: the wall that it is
- *   from, its own ends, and how far along the wall those are. Corners: the angle with the next piece in radians, at both ends on
- *   the left, then on the right. It is 0 if there is nothing on that side or if they go straight on
+ * @returns {{wall: number[], line: number[], from: number, to: number, corners: number[], others: {piece: number, angle: number}[][]}[]}
+ *   Each piece: the wall that it is from, its own ends, and how far along the wall those are. Corners: the angle with the next
+ *   piece in radians, at both ends on the left, then on the right. It is 0 if there is nothing on that side or if they go
+ *   straight on. Others: the pieces that it meets, at both ends, each with that angle
  */
 function cutWalls(walls) {
-  const pieces = walls.flatMap(wall => {
+  const close = closeTo(walls), pieces = walls.flatMap((wall, n) => {
     const [x1, y1, x2, y2] = wall, length = Math.hypot(x2 - x1, y2 - y1), dx = (x2 - x1) / (length || 1), dy = (y2 - y1) / (length || 1), cuts = [];
-    for ( const [a, b, c, d] of walls ) {
+    for ( const [a, b, c, d] of close[n].map(k => walls[k]) ) {
       // How far both ends of the other wall are from this one, and how far along it.
       const one = ((a - x1) * dy) - ((b - y1) * dx), other = ((c - x1) * dy) - ((d - y1) * dx), starts = Math.abs(one) < MEETS, ends = Math.abs(other) < MEETS;
       if ( !starts && !ends && (one * other > 0) ) continue;
@@ -485,18 +513,20 @@ function cutWalls(walls) {
     const at = cuts.filter(far => (far > MEETS) && (far < length - MEETS)).sort((a, b) => a - b).filter((far, i, all) => !i || (far - all[i - 1] > MEETS));
     return [...at, length].map((to, i) => {
       const from = at[i - 1] ?? 0;
-      return { wall, line: [from, to].flatMap(far => [x1 + (far * dx), y1 + (far * dy)]), from, to, corners: [0, 0, 0, 0] };
+      return { wall, line: [from, to].flatMap(far => [x1 + (far * dx), y1 + (far * dy)]), from, to, corners: [0, 0, 0, 0], others: [[], []] };
     });
   });
 
   const ends = pieces.flatMap(({ line: [x1, y1, x2, y2] }) => [[x1, y1, x2 - x1, y2 - y1], [x2, y2, x1 - x2, y1 - y2]]);
-  for ( let n = 0; n < ends.length; n++ ) {
-    const [x, y, dx, dy] = ends[n], { corners } = pieces[n >> 1], second = n % 2;
-    for ( let k = 0; k < ends.length; k++ ) {
+  for ( const [n, list] of closeTo(ends.map(([x, y]) => [x, y, x, y])).entries() ) {
+    const [x, y, dx, dy] = ends[n], { corners, others } = pieces[n >> 1], second = n % 2;
+    for ( const k of list ) {
       const next = ends[k];
-      if ( (k === n) || (Math.abs(next[0] - x) > 2 * MEETS) || (Math.abs(next[1] - y) > 2 * MEETS) ) continue;
+      if ( (k >> 1 === n >> 1) || (Math.abs(next[0] - x) > 2 * MEETS) || (Math.abs(next[1] - y) > 2 * MEETS) ) continue;
       const angle = Math.atan2((next[2] * dy) - (next[3] * dx), (next[2] * dx) + (next[3] * dy)), wide = Math.abs(angle);
-      if ( (wide < 0.1) || (wide > GOES_ON) ) continue; // Below that they lie on each other.
+      if ( wide < 0.1 ) continue; // They lie on each other.
+      others[second].push({ piece: k >> 1, angle: wide });
+      if ( wide > GOES_ON ) continue;
       const side = second + (((angle > 0) === !second) ? 0 : 2); // From its second end the piece goes the other way, and left is right.
       corners[side] = Math.min(corners[side] || wide, wide);
     }
@@ -515,10 +545,11 @@ function cutWalls(walls) {
  * @param {ReturnType<cutWalls>} map.walls    The walls that block sight, in pieces
  * @param {number} map.cols
  * @param {number} map.cells
- * @param {{ends: number[], thick: number[], corners: number[]}[]} table    The pieces found so far, to which this adds. Each has
- *   three times four values. Ends: across and down of both ends of the whole wall. Thick: half of how far that is from the
- *   walls on the other side of the raised part, or 0 if there are none; how far to the left that is; and from where to where
- *   along the wall this piece goes. Corners: from cutWalls
+ * @param {object[]} table                    The pieces found so far, to which this adds. Each has these, of four values each.
+ *   Ends: across and down of both ends of the whole wall. Thick: half of how far that is from the walls on the other side of the
+ *   raised part, or 0 if there are none; how far to the left that is; and from where to where along the wall this piece goes.
+ *   Corners: from cutWalls. The rest is from joinTops, for which it also notes its number in walls, and how far the raised part
+ *   goes to the left and to the right of it
  * @returns {Uint16Array|null}    For each cell the number of its piece in the table, from 1 on, or 0. Null if the part doesn't touch any.
  */
 function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cells }, table) {
@@ -562,20 +593,48 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
   const sides = new Map(), numbers = new Map();
   for ( let k = 0; k < own.length; k++ ) {
     if ( !own[k] ) continue;
-    const { n, along, length, off } = beside(k), { wall } = walls[n], side = (off > 0) ? 0 : 1, far = sides.get(wall) ?? [[0, 0], [0, 0]];
+    const { n, along, length, off } = beside(k), { wall } = walls[n], side = (off > 0) ? 0 : 1, far = sides.get(wall) ?? [[0, 0, 0], [0, 0, 0]];
     sides.set(wall, far);
     if ( !numbers.has(n) && (table.length + numbers.size < MOST_WALLS) ) numbers.set(n, table.length + numbers.size + 1);
-    if ( Math.min(along, length - along) < Math.min(CORNER, 0.4 * length) ) continue;
-    far[side] = [Math.max(far[side][0], Math.abs(off)), Math.max(far[side][1], Math.abs(off) + inside[k])];
+    const [middle, edge, any] = far[side], atEnd = Math.min(along, length - along) < Math.min(CORNER, 0.4 * length);
+    far[side] = [Math.max(middle, atEnd ? 0 : Math.abs(off)), Math.max(edge, atEnd ? 0 : Math.abs(off) + inside[k]), Math.max(any, Math.abs(off))];
   }
   for ( const n of numbers.keys() ) {
-    const { wall, from, to, corners } = walls[n];
-    const [one, other] = sides.get(wall).map(([middle, edge]) => (edge - middle > TWO_SIDES) ? Math.min(2 * WALL_REACH, edge) : 0);
-    table.push({ ends: wall, thick: [(one + other) / 2, (one - other) / 2, from, to], corners });
+    const { wall, from, to, corners } = walls[n], far = sides.get(wall);
+    const [one, other] = far.map(([middle, edge]) => (edge - middle > TWO_SIDES) ? Math.min(2 * WALL_REACH, edge) : 0);
+    table.push({ ends: wall, thick: [(one + other) / 2, (one - other) / 2, from, to], corners, n, wide: far.map(([, edge, any]) => edge || any) });
   }
   // The cells right around it too, because a sheer side is read from both sides of its outline.
   const next = k => (depth[k] < 0) && (depth[k] > -BESIDE) && [-w - 1, -w, 1 - w, -1, 1, w - 1, w, w + 1].some(step => own[k + step]);
   return Uint16Array.from(own, (is, k) => (is || next(k)) ? numbers.get(nearest[on(k)]) ?? 0 : 0);
+}
+
+/**
+ * Where walls meet, their tops lie on each other. Work out how far each of them goes there, and which ones they are.
+ * @param {ReturnType<cutWalls>} walls    The walls that block sight, in pieces
+ * @param {object[]} table                The pieces with a raised part, from wallCells. This adds four values each. Top: how far
+ *   it goes to the left and to the right of the wall, and how far on past the first and the last end of this piece, over the ones
+ *   that it meets there. First, last: the numbers of those in the table, from 1 on, and 0 where there are no more
+ */
+function joinTops(walls, table) {
+  // A piece can be in the table more than once, for each of the raised parts on it. The widest counts: the others can be a corner
+  // of the next wall.
+  const numbers = new Map(), width = piece => piece ? piece.wide[0] + piece.wide[1] : 0;
+  for ( const [i, piece] of table.entries() ) {
+    if ( width(piece) >= width(table[numbers.get(piece.n) - 1]) ) numbers.set(piece.n, i + 1);
+  }
+  for ( const piece of table ) {
+    // Those that go straight on come last: they don't lie on this one. A very short one can meet it with both of its ends.
+    const met = walls[piece.n].others.map(list => list.filter(other => numbers.has(other.piece)).sort((a, b) => a.angle - b.angle)
+      .filter((other, i, all) => all.findIndex(({ piece }) => piece === other.piece) === i)), own = Math.max(...piece.wide);
+    // Up to the far side of the other wall, or the tip of the corner.
+    const past = met.map(list => Math.max(0, ...list.filter(({ angle }) => angle <= GOES_ON).map(other => {
+      const across = Math.max(...table[numbers.get(other.piece) - 1].wide);
+      return Math.min((across + (own * Math.cos(other.angle))) / Math.sin(other.angle), 4 * Math.max(across, own));
+    })));
+    piece.top = [...piece.wide, ...past];
+    [piece.first, piece.last] = met.map(list => Array.from({ length: MOST_OTHERS }, (_, i) => numbers.get(list[i]?.piece) ?? 0));
+  }
 }
 
 /**
@@ -637,8 +696,8 @@ function footBeside(depth, w, h, x, y, foot) {
  * @returns {{sheet: Float32Array, faces: Uint8Array, layers: {numbers: Float32Array, cols: number, rows: number}, cols: number,
  *   rows: number, cells: number, low: number, high: number, walled: boolean, wallTable: Float32Array}}
  *   faces: for each cell which way its sheer side faces (see noteSide), and the number of its place in the layers, or 0.
- *   walled: does any raised part belong to a wall that blocks sight? wallTable: those walls, as a picture of three rows with a
- *   pixel for each piece of them: ends, thick and corners. See wallCells
+ *   walled: does any raised part belong to a wall that blocks sight? wallTable: those walls, as a picture of six rows with a
+ *   pixel for each piece of them, see WALL_ROWS
  */
 export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [], cells = cellsPerSquare(across, down) }) {
   const cols = Math.ceil(across) * cells, rows = Math.ceil(down) * cells;
@@ -728,7 +787,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( height < low ) low = height;
     else if ( height > high ) high = height;
   }
-  const wallTable = Float32Array.from(["ends", "thick", "corners"].flatMap(what => table.flatMap(wall => wall[what])));
+  joinTops(pieces, table);
+  const wallTable = Float32Array.from(WALL_ROWS.flatMap(what => table.flatMap(wall => wall[what])));
   return { sheet, faces, layers, cols, rows, cells, low, high, walled: table.length > 0, wallTable };
 }
 

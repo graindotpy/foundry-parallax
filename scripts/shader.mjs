@@ -262,10 +262,13 @@ export const LOOK = `
     highp float across = 0.0, drop = max(met.y, met.z) - met.x, off = (1.5 * reliefSides.y) - abs(met.w);
     if ( sheer || ((drop > 0.0) && (off > 0.0)) ) {
       // How many pixels a lean of 1 is straight across the side, from how much deeper the next cell along the line of sight is.
-      // A side that is almost in line with the middle of the screen is thinner than a pixel there, however high it is.
-      highp float cells = max(1.0, length((onSheet(place) - onSheet(reliefCentre.zw)) * vec2(textureSize(reliefHeights, 0))));
-      across = abs(cellAt(seen.at + ((place - reliefCentre.zw) / cells)).b - met.w) * cells / reliefSides.x;
+      // A side that is almost in line with the middle of the screen is thinner than a pixel there, however high it is. Past
+      // a corner the next cell can be as near to the other side of that, so the way in counts too.
+      highp vec2 outward = (onSheet(place) - onSheet(reliefCentre.zw)) * vec2(textureSize(reliefHeights, 0));
+      highp float cells = max(1.0, length(outward));
       seen.into = sheer ? sideMet(seen.outline).xy : sideAt(seen.at).xy;
+      highp float deeper = abs(cellAt(seen.at + ((place - reliefCentre.zw) / cells)).b - met.w) * cells;
+      across = max(deeper, abs(dot(seen.into, outward))) / reliefSides.x;
       if ( sheer ) seen.side = clamp((met.x * across) - 0.25, 0.0, 1.0);
       // The picture may still show the line drawn around the thing right at its foot, because outlines can be a little off. So
       // less than 0.03 squares from the foot of a side that is seen, the floor is that of up to 0.045 squares away.
