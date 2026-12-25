@@ -12,7 +12,7 @@
  * look. Whatever else stands close to such a wall can lean over it, and is seen and lit like the ground right under it.
  */
 import { onGuide } from "./doors.mjs";
-import { placeOnSheet } from "./heights.mjs";
+import { WALL_ROWS, placeOnSheet } from "./heights.mjs";
 import { LOOK } from "./shader.mjs";
 import { followingPiece, shaderValues } from "./view.mjs";
 
@@ -92,18 +92,21 @@ const BESIDE = "0.09", PIXELS = "2.5";
 /** How far in front of the side of a wall to look at the floor: a cell more, because the spot on the guide is that far in. */
 const AHEAD = "0.13";
 
-/** Where two walls meet, over how far one goes over into the other, in squares. */
-const MEET = "0.08";
+/** Where walls meet, over how far one goes out at the edge of its top, in squares, and how close to its end that can be. */
+const MEET = "0.04", NEAR = "0.6";
 
 /**
- * Looks at spots around the wall: three on either side of it, and past both ends of a thick one or a pillar too. They go by the
- * line that blocks sight and not by the pixel, so they are the same all across the wall, and what can be seen of its top ends in
- * a straight cut. Where walls meet, what is around the one goes over into what is around the other.
+ * Looks at spots around the wall: three on either side of it, or all around a thick one or a pillar. They go by the line that
+ * blocks sight and not by the pixel, so they are the same all across the wall, and what can be seen of its top ends in a
+ * straight cut. Close to a corner they would be past the next wall, so they go along this one to where the floor is free.
  *
  * Whether it can be seen goes by the most of them. Light is another matter. It fades where walls meet and may end at a shadow,
  * so the strongest of the spots count. Where it is about as strong all around, the ones on the pixel's own side of the wall
  * count more: the top goes over from the light on one side into that on the other. A sheer side is in one room only, so it has
  * the light of the floor in front of it.
+ *
+ * Where walls meet, their tops lie on each other, and the one that shows the most counts. The top of the one goes on up to the
+ * far side of the other, and goes out softly there.
  *
  * The colour of a lamp is different again: Foundry makes it as strong as the picture under it is bright, so what is beside
  * the wall has the brightness of the floor in it. That is taken out again, and the brightness of the wall itself put in. This
@@ -177,7 +180,9 @@ const filterFragment = what => `#version 300 es
     sees = max(sees, seen);`}
   }
 
+  // What they say, and how much that counts: less where hardly any of them can be seen.
   vec4 found() { return ${what === "seen" ? "sum" : "sum / total"}; }
+  float counts() { return ${what === "seen" ? "1.0" : "min(1.0, 4.0 * sees)"}; }
 
   /** A piece of one of the walls, in pixels from the map's corner. */
   struct Wall {
@@ -185,8 +190,9 @@ const filterFragment = what => `#version 300 es
     vec2 along;                        // the way it goes, 1 long
     vec2 across;                       // the way to its left
     float size;
-    vec4 thick;                        // the other two rows of wallTexture: see wallCells
+    vec4 thick;                        // the next rows of wallTexture: see wallCells
     vec4 corners;
+    vec4 top;
   };
 
   Wall readWall(int wall) {
@@ -194,25 +200,41 @@ const filterFragment = what => `#version 300 es
     vec2 along = ends.zw - ends.xy;
     float size = max(length(along), 0.001);
     along /= size;
-    return Wall(ends.xy, along, vec2(along.y, -along.x), size, texelFetch(wallTexture, ivec2(wall, 1), 0) * mapPlace.z, texelFetch(wallTexture, ivec2(wall, 2), 0));
+    return Wall(ends.xy, along, vec2(along.y, -along.x), size, texelFetch(wallTexture, ivec2(wall, 1), 0) * mapPlace.z, texelFetch(wallTexture, ivec2(wall, 2), 0),
+      texelFetch(wallTexture, ivec2(wall, 3), 0) * mapPlace.z);
   }
 
-  /** How far a spot is from a wall. What lies past its end counts double, so that two walls share a corner evenly. */
-  float farFrom(Wall wall, vec2 spot) {
-    vec2 way = spot - wall.start;
-    float at = dot(way, wall.along), past = at - clamp(at, 0.0, wall.size);
-    return length(vec2(past, dot(way, wall.across))) + abs(past);
+  /** How much a spot is on the top of a wall: 1 on it and 0 beside it, and half right at its edge. */
+  float onTop(Wall wall, vec2 spot) {
+    float along = dot(spot - wall.start, wall.along), off = dot(spot - wall.start, wall.across);
+    vec2 past = vec2(max(wall.thick.z - wall.top.z - along, along - wall.thick.w - wall.top.w), max(off - wall.top.x, -off - wall.top.y));
+    float beside = length(max(past, 0.0)) + min(max(past.x, past.y), 0.0);
+    return clamp(0.5 - (beside / max(${MEET} * mapPlace.z, 1.5)), 0.0, 1.0);
+  }
+
+  /** The nearest place along a wall where the floor is free, this far to the left of it: not past the next wall or right beside it. */
+  float freePlace(Wall wall, float along, float off) {
+    vec2 corners = (off > 0.0) ? wall.corners.xy : wall.corners.zw;
+    vec2 taken = ((${BESIDE} * mapPlace.z) + ${PIXELS} + (abs(off) * cos(corners))) / max(sin(corners), 0.01);
+    float from = (corners.x > 0.0) ? wall.thick.z + taken.x : -1e6, to = (corners.y > 0.0) ? wall.thick.w - taken.y : 1e6;
+    return (from > to) ? 0.5 * (from + to) : clamp(along, from, to);
   }
 
   /** Look around a wall, right beside the place of a spot. */
   void lookAround(Wall wall, vec2 spot, vec2 pixel) {
+    start();
+    bool thin = wall.thick.x == 0.0;
     float reach = wall.thick.x + (${BESIDE} * mapPlace.z) + ${PIXELS}, end = min(wall.thick.x, 0.5 * wall.size);
-    vec2 middle = wall.start + (clamp(dot(spot - wall.start, wall.along), end, wall.size - end) * wall.along) + (wall.thick.y * wall.across);
-    for ( int i = 0; i < 9; i++ ) {
-      // On a thin wall the spots at its ends would be on the line that blocks light.
-      if ( (i == 4) || ((wall.thick.x == 0.0) && (i / 3 == 1)) ) continue;
-      vec2 way = (float(i / 3 - 1) * wall.across) + (float(i % 3 - 1) * wall.along);
-      lookAt(middle + (reach * way) - pixel, exp(1.4 * dot(way, spot - middle) / reach), false);
+    float along = dot(spot - wall.start, wall.along), middle = thin ? clamp(along, wall.thick.z, wall.thick.w) : clamp(along, end, wall.size - end);
+    vec2 from = vec2(dot(spot - wall.start, wall.across) - wall.thick.y, along - middle); // the spot, seen from the middle of the wall
+    for ( int i = -1; i < 2; i++ ) {
+      for ( int k = -1; k < 2; k++ ) {
+        if ( (i == 0) && (thin || (k == 0)) ) continue;
+        vec2 way = vec2(i, k);
+        float off = reach * way.x, at = middle + (reach * way.y);
+        if ( thin ) at = freePlace(wall, at, off);
+        lookAt(wall.start + (at * wall.along) + ((wall.thick.y + off) * wall.across) - pixel, exp(1.4 * dot(way, from) / reach), false);
+      }
     }
   }
 
@@ -221,68 +243,59 @@ const filterFragment = what => `#version 300 es
     vec4 guide = texture(guideTexture, vScreenCoord);
     if ( guide.a == 0.0 ) return;
     bool side = guide.a > 1.0;
-    float share = side ? min(1.15 * fract(guide.a), 1.0) : guide.a;
-    vec4 all = vec4(0.0);
-    start();
+    float share = side ? min(1.15 * fract(guide.a), 1.0) : guide.a, most;
+    vec4 all;
 
     if ( guide.b >= 0.0 ) {
+      start();
       for ( int i = 0; i < 9; i++ ) {
         if ( i != 4 ) lookAt(guide.rg + (guide.b * vec2(float(i / 3 - 1), float(i % 3 - 1))), 1.0, false);
       }
       all = found();
+      most = counts();
     }
     else {
       vec2 pixel = (vScreenCoord * screenDimensions) - mapPlace.xy, spot = pixel + guide.rg;
       int number = int(-guide.b) - 1;
       Wall wall = readWall(number);
       ${what === "seen" ? "" : `if ( side ) {
-        // It has the light of the room that it faces, even if there is none: that of the floor in front of it. Close to a
-        // corner that would be past the next wall, so go along this one to where the floor is free.
+        // It has the light of the room that it faces, even if there is none: that of the floor in front of it.
         float turn = (0.1 * (floor(guide.a) - 2.0)) + 0.05 - 3.1416, far = (${AHEAD} * mapPlace.z) + ${PIXELS};
         vec2 way = vec2(cos(turn), sin(turn));
+        start();
         for ( int i = -1; i < 2; i++ ) {
           vec2 at = spot + (far * way) + (float(i) * far * vec2(-way.y, way.x));
-          float along = dot(at - wall.start, wall.along), off = dot(at - wall.start, wall.across), from = -1e6, to = 1e6;
-          vec2 corners = (off > 0.0) ? wall.corners.xy : wall.corners.zw, taken = ((${BESIDE} * mapPlace.z) + ${PIXELS} + (abs(off) * cos(corners))) / max(sin(corners), 0.01);
-          if ( corners.x > 0.0 ) from = wall.thick.z + taken.x;
-          if ( corners.y > 0.0 ) to = wall.thick.w - taken.y;
-          if ( from > to ) from = to = 0.5 * (from + to);
-          lookAt(at + ((clamp(along, from, to) - along) * wall.along) - pixel, 1.0, true);
+          float along = dot(at - wall.start, wall.along);
+          lookAt(at + ((freePlace(wall, along, dot(at - wall.start, wall.across)) - along) * wall.along) - pixel, 1.0, true);
         }
         all = found();
+        most = counts();
       }
       else `}{
-        // Its own wall, and up to two others that it is close to: where walls meet, one goes over into the other.
-        ivec3 walls = ivec3(number, -1, -1);
-        float near = (${MEET} * mapPlace.z) + 1.0;
-        for ( int i = 0; i < 8; i++ ) {
-          float turn = 0.7854 * float(i);
-          int other = int(-texture(guideTexture, vScreenCoord + (near * vec2(cos(turn), sin(turn)) / screenDimensions)).b) - 1;
-          if ( (other < 0) || (other == walls.x) || (other == walls.y) ) continue;
-          if ( walls.y < 0 ) walls.y = other;
-          else { walls.z = other; break; }
+        lookAround(wall, spot, pixel);
+        most = counts();
+        all = most * found();
+        // The others that it meets, if one of its ends is near.
+        float along = dot(spot - wall.start, wall.along);
+        for ( int end = 0; end < 2; end++ ) {
+          if ( ((end == 0) ? along - wall.thick.z : wall.thick.w - along) > ${NEAR} * mapPlace.z ) continue;
+          vec4 others = texelFetch(wallTexture, ivec2(number, 4 + end), 0);
+          for ( int i = 0; (i < 4) && (others[i] > 0.0); i++ ) {
+            Wall other = readWall(int(others[i]) - 1);
+            float part = onTop(other, spot);
+            if ( part == 0.0 ) continue;
+            lookAround(other, spot, pixel);
+            part *= counts();
+            all = max(all, part * found());
+            most = max(most, part);
+          }
         }
-        vec3 parts = vec3(1e6);
-        for ( int i = 0; i < 3; i++ ) if ( walls[i] >= 0 ) parts[i] = farFrom(readWall(walls[i]), spot);
-        parts = max(1.0 - ((parts - min(parts.x, min(parts.y, parts.z))) / near), 0.0);
-        parts /= parts.x + parts.y + parts.z;
-
-        all = vec4(0.0);
-        float best = 0.0;
-        for ( int i = 0; i < 3; i++ ) {
-          if ( parts[i] <= 0.0 ) continue;
-          start();
-          lookAround(readWall(walls[i]), spot, pixel);
-          ${what === "seen" ? "all += parts[i] * found();" : `all += parts[i] * sees * found();
-          best += parts[i] * sees;`}
-        }
-        ${what === "seen" ? "" : `all /= max(best, 1e-6);
-        sees = best;`}
+        all /= max(most, 1e-6);
       }
     }
 
     ${what === "seen" ? "color = max(color, share * all);" : `all.rgb *= ground(ivec2(vScreenCoord * vec2(textureSize(primaryTexture, 0))));
-    color = mix(color, min(all, vec4(1.0)), share * min(1.0, 4.0 * sees));`}
+    color = mix(color, min(all, vec4(1.0)), share * most);`}
   }`;
 
 /* -------------------------------------------- */
@@ -421,7 +434,7 @@ function wallsOnGuide(field, currentView) {
   });
   const mesh = new PIXI.Mesh(geometry, shader);
   mesh.state.blend = false;
-  const wallTexture = PIXI.BaseTexture.fromBuffer(field.wallTable, field.wallTable.length / 12, 3, {
+  const wallTexture = PIXI.BaseTexture.fromBuffer(field.wallTable, field.wallTable.length / 4 / WALL_ROWS.length, WALL_ROWS.length, {
     format: PIXI.FORMATS.RGBA, type: PIXI.TYPES.FLOAT, scaleMode: PIXI.SCALE_MODES.NEAREST, alphaMode: PIXI.ALPHA_MODES.NPM, mipmap: PIXI.MIPMAP_MODES.OFF
   });
   const mapPlace = [0, 0, 1];

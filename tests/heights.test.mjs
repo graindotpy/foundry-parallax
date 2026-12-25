@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readArea } from "../scripts/plan.mjs";
 import {
-  areaLabels, besideDoor, blockHeights, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise,
+  WALL_ROWS, areaLabels, besideDoor, blockHeights, cellsPerSquare, edgeDistance, greyHeights, inRing, labelSpot, leaningRise,
   liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, rootedRise, sheetForCard, splitParts, tileRise, toHalfFloats,
   traceOutline, wallsBeside
 } from "../scripts/heights.mjs";
@@ -335,10 +335,10 @@ test("round a gentle bend a sheer side turns evenly", () => {
 
 /** What the sheet says about seeing a spot of a raised part: which wall that blocks sight it belongs to, if any, and which piece of it. */
 function wallAt({ sheet, wallTable, cols, cells }, x, y) {
-  const number = sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3], row = wallTable.length / 3;
+  const number = sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3], row = wallTable.length / WALL_ROWS.length;
   if ( number < 1 ) return number;
-  const [ends, [half, off, from, to], corners] = [0, 1, 2].map(n => [...wallTable.subarray((n * row) + (4 * (number - 1)), (n * row) + (4 * number))]);
-  return { ends, half, off, from, to, corners: corners.map(angle => Math.round((angle * 180) / Math.PI)) };
+  const [ends, [half, off, from, to], corners, top, first, last] = WALL_ROWS.map((_, n) => [...wallTable.subarray((n * row) + (4 * (number - 1)), (n * row) + (4 * number))]);
+  return { number, ends, half, off, from, to, corners: corners.map(angle => Math.round((angle * 180) / Math.PI)), top, meets: [first, last].map(list => list.filter(other => other).sort()) };
 }
 
 test("a raised wall along one that blocks sight is known, with the line it goes by", () => {
@@ -400,6 +400,29 @@ test("walls are cut where others end or cross, and know how wide the corner is o
   for ( const [x, y] of [[2, 5], [5, 2]] ) assert.deepEqual(wallAt(crossed, x, y).corners, [0, 90, 0, 90]);
   const bent = heightsOf([{ height: 20, box: [[0.9, 4.9, 8.2, 0.2]] }], 10, 10, { walls: [[1, 5, 5, 5], [5, 5, 9, 5.05]] });
   assert.deepEqual(wallAt(bent, 2, 5).corners, [0, 0, 0, 0], "it goes straight on");
+});
+
+test("where walls meet, the top of each goes on to the far side of the others, and it knows which those are", () => {
+  const tops = (areas, walls, places) => { const field = heightsOf(areas, 10, 10, { walls }); return places.map(([x, y]) => wallAt(field, x, y)); };
+  const goesOn = (piece, before, after, what) => piece.top.forEach((far, i) => near(far, [0.1, 0.1, before, after][i], 0.04, `${what}, ${i}`));
+  const along = { height: 20, box: [2.9, 2.9, 5.2, 0.2] }, down = { name: "B", height: 20, box: [5.9, 3, 0.2, 5] }, walls = [[3, 3, 8, 3], [6, 3.02, 6, 8]];
+  for ( const areas of [[{ ...along, box: [along.box, down.box] }], [along, down], [down, along]] ) {
+    const [left, right, middle] = tops(areas, walls, [[4, 3], [7, 3], [6, 6]]);
+    goesOn(left, 0, 0.1, "left of where a wall ends at it"); goesOn(right, 0.1, 0, "right of that"); goesOn(middle, 0.1, 0, "the one that ends there");
+    assert.deepEqual([left.meets, right.meets, middle.meets], [[[], [right.number, middle.number].sort()], [[left.number, middle.number].sort(), []], [[left.number, right.number].sort(), []]]);
+  }
+  // At a sharp corner, up to its tip.
+  const [one, other] = tops([{ height: 20, outline: [[1, 4.9], [6.241, 4.9], [2.071, 9.071], [1.929, 8.929], [5.759, 5.1], [1, 5.1]] }], [[1, 5, 6, 5], [6, 5, 2, 9]], [[3, 5], [4, 7]]);
+  goesOn(one, 0, 0.241, "along"); goesOn(other, 0.241, 0, "slanting");
+  const [straight] = tops([{ height: 20, box: [0.9, 4.9, 8.2, 0.2] }], [[1, 5, 5, 5], [5, 5, 9, 5]], [[2, 5]]);
+  goesOn(straight, 0, 0, "goes straight on"); assert.equal(straight.meets[1].length, 1);
+});
+
+test("a map with very many walls is quick to work out", () => {
+  const walls = Array.from({ length: 80 * 80 }, (_, i) => [i % 80, Math.floor(i / 80)]).flatMap(([x, y]) => [[x, y, x + 1, y], [x, y, x, y + 1]]);
+  const started = performance.now();
+  mapHeights({ across: 80, down: 80, cells: 8, walls, areas: [{ shape: "level", height: 20, parts: [[[[1, 0.9], [3, 0.9], [3, 1.1], [1, 1.1]]]] }] });
+  assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`); // It takes half a second, and took 6 s when each wall was compared with all others.
 });
 
 test("a thin wall is whole up to the platform that it meets, and no part of a platform is a wall", () => {
