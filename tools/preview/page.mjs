@@ -176,6 +176,9 @@ function draw(program, layers) {
   drawLabels();
 }
 
+/** The names and heights of the areas, once they have been asked for. Finding a place for each takes too long for every frame. */
+let names = null;
+
 /** Draw the grid, which never moves, and the names and heights when they are asked for. */
 function drawLabels() {
   const pen = labels.getContext("2d"), square = map.width / view.across;
@@ -215,7 +218,8 @@ function drawLabels() {
     // Steps can go on under each other, and their colours would add up until they hide the picture.
     for ( const part of parts ) outline(height, part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), (shape === "stairs") ? 0 : 0.2);
   }
-  for ( const { name, height, spot: [x, y] } of areaLabels(settings.areas) ) label(name, height, x + ox, y + oy);
+  names ??= areaLabels(settings.areas);
+  for ( const { name, height, spot: [x, y] } of names ) label(name, height, x + ox, y + oy);
   for ( const tile of plan.tiles ) {
     const given = readTile(tile, tile.overhead), c = cornersOf(tile.at, tile.rotation);
     if ( !given || (given.shape === "auto") ) continue;
