@@ -168,6 +168,21 @@ test("a curved step is as high all along its front", () => {
   }
 });
 
+test("a step is as high along a slanted wall as in the middle of the stairs", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 6, steps: 3, outline: [[1, 8], [9, 8], [7, 2], [3, 2]] }]);
+  for ( const y of [7.9, 7.5, 7, 6.5, 6.1, 5.9, 5, 4.1, 3.9, 3, 2.2] ) {
+    const side = 1 + ((8 - y) / 3), rise = 3 * (((y - 2) % 2) || 2);
+    for ( const x of [side + 0.05, 5, 10 - side - 0.05] ) near(at(x, y), rise, 0.2, `at ${x}, ${y}`);
+  }
+});
+
+test("a step falls to its own back if the next one starts further on, and has a height with any outline", () => {
+  const { at } = heightsOf([{ shape: "stairs", height: 6, box: [[2, 6, 4, 2], [2, 3, 4, 2]] }]);
+  near(at(4, 7.95), 6, 0.3); near(at(4, 7), 3, 0.2); near(at(4, 6.05), 0, 0.3); assert.equal(at(4, 5.5), 0);
+  const jagged = heightsOf([{ shape: "stairs", height: 6, outline: [[2, 8], [3, 5], [4, 8], [4.5, 7], [8, 8], [8, 2], [2, 2]] }]);
+  assert.ok(jagged.sheet.every(value => Number.isFinite(value) && (value >= -3) && (value <= 6)));
+});
+
 test("a raised wall along one that blocks sight is known, with how far around it to look for the floor", () => {
   const wall = { height: 20, box: [4.9, 1, 0.2, 6] }, line = [[5, 1, 5, 7]];
   const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
