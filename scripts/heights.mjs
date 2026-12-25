@@ -434,7 +434,10 @@ const STOUT = 0.28;
 /** A raised part goes on past the middle between two walls by more than this, in squares, if both of them are its sides. */
 const TWO_SIDES = 0.07;
 
-/** How near to its ends a wall can look thicker than it is, because of the corner with the next one, in squares. */
+/**
+ * How near to its ends a wall can look thicker than it is, because of the corner with the next one, in squares. That is for a
+ * right angle or a wider one: at a sharper corner the two are one for longer.
+ */
 const CORNER = 0.25;
 
 /** People draw walls by hand: one that ends this close to another, in squares, ends at it. */
@@ -496,10 +499,11 @@ function nearestLines(lines, cols, rows, cells) {
 /**
  * Cut walls where others end at them or cross them. Then each of the pieces has one room on either side of it.
  * @param {number[][]} walls    Across and down of both ends of each wall, in squares
- * @returns {{wall: number[], line: number[], from: number, to: number, corners: number[], others: {piece: number, angle: number}[][]}[]}
- *   Each piece: the wall that it is from, its own ends, and how far along the wall those are. Corners: the angle with the next
- *   piece in radians, at both ends on the left, then on the right. It is 0 if there is nothing on that side or if they go
- *   straight on. Others: the pieces that it meets, at both ends, each with that angle
+ * @returns {{wall: number[], line: number[], from: number, to: number, corners: number[], others: {piece: number, angle: number}[][],
+ *   merged: number[]}[]}    Each piece: the wall that it is from, its own ends, and how far along the wall those are. Corners: the
+ *   angle with the next piece in radians, at both ends on the left, then on the right. It is 0 if there is nothing on that side
+ *   or if they go straight on. Others: the pieces that it meets, at both ends, each with that angle. Merged: how far from both
+ *   ends it can look thicker than it is because of those, which leaves at least a fifth of it
  */
 function cutWalls(walls) {
   const close = closeTo(walls), pieces = walls.flatMap((wall, n) => {
@@ -537,6 +541,10 @@ function cutWalls(walls) {
       corners[side] = Math.min(corners[side] || wide, wide);
     }
   }
+  for ( const piece of pieces ) {
+    const far = piece.others.map(list => CORNER / Math.tan(Math.min(Math.PI / 2, ...list.map(({ angle }) => angle)) / 2));
+    piece.merged = far.map(value => value * Math.min(1, (0.8 * (piece.to - piece.from)) / (far[0] + far[1])));
+  }
   return pieces;
 }
 
@@ -563,7 +571,7 @@ function cutWalls(walls) {
  */
 function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cells }, table) {
   const on = k => ((top + Math.floor(k / w)) * cols) + left + (k % w);
-  /** The wall nearest to a cell, how far along that is, and how far to the left of it the cell is, in squares. */
+  /** The piece of a wall nearest to a cell, how far along the wall that is, and how far to the left of it the cell is, in squares. */
   const beside = k => {
     const n = nearest[on(k)], [x1, y1, x2, y2] = walls[n].wall, length = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / length, dy = (y2 - y1) / length;
     const x = ((left + (k % w) + 0.5) / cells) - x1, y = ((top + Math.floor(k / w) + 0.5) / cells) - y1;
@@ -614,10 +622,10 @@ function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cel
   const sides = new Map(), numbers = new Map();
   for ( let k = 0; k < own.length; k++ ) {
     if ( !own[k] ) continue;
-    const { n, along, length, off } = beside(k), { wall } = walls[n], side = (off > 0) ? 0 : 1, far = sides.get(wall) ?? [[0, 0, 0], [0, 0, 0]];
+    const { n, along, length, off } = beside(k), { wall, from, to, merged } = walls[n], side = (off > 0) ? 0 : 1, far = sides.get(wall) ?? [[0, 0, 0], [0, 0, 0]];
     sides.set(wall, far);
     if ( !numbers.has(n) && (table.length + numbers.size < MOST_WALLS) ) numbers.set(n, table.length + numbers.size + 1);
-    const [middle, edge, any] = far[side], atEnd = Math.min(along, length - along) < Math.min(CORNER, 0.4 * length);
+    const [middle, edge, any] = far[side], atEnd = (along - from < merged[0]) || (to - along < merged[1]) || (Math.min(along, length - along) < Math.min(CORNER, 0.4 * length));
     far[side] = [Math.max(middle, atEnd ? 0 : Math.abs(off)), Math.max(edge, atEnd ? 0 : Math.abs(off) + inside[k]), Math.max(any, Math.abs(off))];
   }
   for ( const n of numbers.keys() ) {
@@ -723,8 +731,9 @@ function footBeside(depth, w, h, x, y, foot) {
  * A cell of the sheet has four values: the height inside the nearest sheer side, the height outside it, how deep inside it
  * the cell is (below 0 is outside), and how it is seen and lit (sight.mjs). From 1 on that is the number of the wall that a bit
  * of raised wall belongs to: read it from the cell itself. Between 0 and 1 it is for what else stands close to a wall that
- * blocks sight and can lean over it: how much it goes by the ground right under it. Read between cells like any picture, the
- * first three put sheer sides exactly at their outline, at any angle, where a single height would make them jagged.
+ * blocks sight and can lean over it: how much it goes by the ground right under it. Up to BESIDE from a side it is about the
+ * higher of the two there. Read between cells like any picture, the first three put sheer sides exactly at their outline, at
+ * any angle, where a single height would make them jagged.
  *
  * Where the sides of two areas are close together, or one ends at another, that isn't enough: a cell knows one side. The
  * places between four cells where it would go wrong get a description of their own, which has the height and the depth of each

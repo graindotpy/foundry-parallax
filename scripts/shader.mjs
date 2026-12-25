@@ -183,14 +183,6 @@ export const LOOK = `
   ${sheet("relief")}
   ${sheet("ground", "Ground")}
 
-  /** What the sheet says about sight and light at a spot on something raised: the fourth value of its cell. 0 beside that. */
-  highp float sightAt(highp vec2 at) {
-    highp vec3 cell = cellAt(at);
-    if ( (cell.b < 0.0) ? (cell.g < cell.r) : (cell.r < cell.g) ) return 0.0;
-    highp float value = abs(texelFetch(reliefHeights, ivec2(clamp(onSheet(at), 0.0, 0.99999) * vec2(textureSize(reliefHeights, 0))), 0).a);
-    return (value < 0.0015) ? 0.0 : value; // At places with layers it is below 0, and never 0: see sheetForCard in heights.mjs.
-  }
-
   /** Changes cells of the sheet, across and down the map, into a distance in the picture. */
   highp mat2 inPicture() {
     highp vec2 cell = 1.0 / vec2(textureSize(reliefHeights, 0));
@@ -205,6 +197,30 @@ export const LOOK = `
     highp vec2 way = (textureLod(reliefFaces, onSheet(at), 0.0).rg * (255.0 / 127.0)) - (128.0 / 127.0);
     highp float size = length(way);
     return (size < 0.2) ? vec3(0.0, 0.0, -3.0) : vec3(way / size, (size - 0.5) * 6.0);
+  }
+
+  /**
+   * What the cell at a spot says about sight and light, its fourth value, and how high the thing is that it says this about.
+   * That is the higher one of the two at a side, up to BESIDE from it: see mapHeights.
+   */
+  highp vec2 sightOf(highp vec2 at) {
+    highp vec4 cell = texelFetch(reliefHeights, ivec2(clamp(onSheet(at), 0.0, 0.99999) * vec2(textureSize(reliefHeights, 0))), 0);
+    highp float value = abs(cell.a); // At places with layers it is below 0, and never 0: see sheetForCard in heights.mjs.
+    return vec2((value < 0.0015) ? 0.0 : value, (abs(cell.b) < 1.55) ? max(cell.r, cell.g) : (cell.b < 0.0) ? cell.g : cell.r);
+  }
+
+  /** What the sheet says about sight and light at a spot of the map. It is 0 for all that isn't raised. */
+  highp float sightAt(highp vec2 at) {
+    highp vec3 cell = cellAt(at);
+    highp float height = (cell.b < 0.0) ? cell.g : cell.r;
+    if ( height <= 0.0 ) return 0.0;
+    highp vec2 here = sightOf(at);
+    if ( here.y < 1.1 * height ) return here.x;
+    // Beside something higher the cells are about that. A little further away from it they are about what is seen here. If that
+    // is too narrow for this, it goes by the ground right under it, like all that isn't a wall.
+    highp vec3 side = sideAt(at);
+    highp vec2 next = sightOf(at + (inPicture() * (sign(side.z) * (2.3 - abs(side.z)) * side.xy)));
+    return (abs(next.y - height) < 0.1 * height) ? next.x : min(here.x, 0.999);
   }
 
   /**
