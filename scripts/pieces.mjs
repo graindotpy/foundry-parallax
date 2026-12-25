@@ -204,7 +204,8 @@ function makeField() {
   const { sceneWidth, sceneHeight, size, distance } = canvas.dimensions;
   const across = sceneWidth / size, down = sceneHeight / size;
   const picture = settings.picture && (foundry.canvas.getTexture(settings.picture) ?? loadPicture(settings.picture));
-  const walls = sightWalls(), doors = canvas.scene.walls.filter(wall => wall.door).map(({ id, c }) => [id, inSquares(c)]);
+  const walls = sightWalls();
+  const doors = canvas.scene.walls.filter(wall => wall.door && wall.animation?.texture).map(({ id, c }) => [id, inSquares(c)]);
   const source = JSON.stringify([settings.areas, settings.origin, across, down, distance, strength, walls, doors,
     picture ? [settings.picture, settings.white, settings.black] : null]);
   if ( field?.source === source ) return;
