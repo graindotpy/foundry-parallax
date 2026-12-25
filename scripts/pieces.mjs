@@ -13,6 +13,9 @@ import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const MOST_CELLS = 512;
 
+/** The colours of a picture's sheer sides are worked out for at most this many cells across and down. Every graphics card can take that. */
+const MOST_PAINT = 4096;
+
 /**
  * A picture that is drawn with heights.
  * @typedef {object} Relief
@@ -258,9 +261,9 @@ function paintSides(mesh, relief) {
   const { texture } = mesh, { sheet, sides } = relief.piece;
   const source = JSON.stringify([texture.baseTexture.uid, texture.frame, sheet]), { painted } = relief;
   if ( (painted?.field === field) && ((painted.source === source) || isHeld(mesh)) ) return;
-  const [width, height] = [0, 1].map(i => Math.max(1, Math.ceil(Math.hypot(sheet[2 + (2 * i)] * field.cols, sheet[3 + (2 * i)] * field.rows))));
+  const [width, height] = [2, 4].map(i => Math.min(MOST_PAINT, Math.max(1, Math.ceil(Math.hypot(sheet[i] * field.cols, sheet[i + 1] * field.rows)))));
   painters ??= makePainters();
-  const steps = painters.map(() => PIXI.RenderTexture.create({ width, height, scaleMode: PIXI.SCALE_MODES.LINEAR }));
+  const steps = painters.map(() => PIXI.RenderTexture.create({ width, height, resolution: 1, scaleMode: PIXI.SCALE_MODES.LINEAR }));
   for ( const [i, painter] of painters.entries() ) {
     Object.assign(painter.shader.uniforms, {
       sampler: i ? steps[i - 1] : texture, reliefArt: artIn(mesh), reliefSheet: sheet, reliefSides: sides,

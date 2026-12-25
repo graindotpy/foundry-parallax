@@ -38,7 +38,7 @@ export const LOOK = `
   uniform highp sampler2D reliefHeights;   // the height of every spot, or what mapHeights in heights.mjs describes
   uniform highp sampler2D reliefNear;      // the lowest and highest height around it
   uniform highp sampler2D reliefLayers;    // the areas at places where several sides meet, from mapHeights
-  uniform sampler2D reliefFaces;           // for each cell which way its side faces, and the number of its place in there
+  uniform highp sampler2D reliefFaces;     // for each cell which way its side faces, and the number of its place in there
   uniform highp vec2 reliefSheet[3];   // where the picture is in those two, as for reliefArt
   uniform highp vec2 reliefScale;      // how much a height of 0 leans, and how much more a height of 1 does
   uniform highp vec2 reliefRange;      // the least and the most that anything in the picture leans
@@ -291,6 +291,13 @@ const paint = main => `
     return (cell.b < 0.0) ? cell.g : cell.r;
   }
 
+  /** The colour of the picture around a spot, and how solid it is there. A single pixel would show the grain of the picture. */
+  vec4 patchAt(highp vec2 at) {
+    highp mat2 wide = 1.5 * reliefSides.y * mat2(reliefArt[1], reliefArt[2]) * inPicture();
+    vec4 colour = textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), wide[0], wide[1]);
+    return vec4(colour.rgb / max(colour.a, 0.001), colour.a);
+  }
+
   void main() {
     paint = vec4(0.0);
     highp vec3 side = sideAt(vPicture);
@@ -301,21 +308,21 @@ const paint = main => `
   }`;
 
 export const PAINT_FRAGMENTS = [paint(`
-    // Each spot is a patch of the picture and not one of its pixels. What is much higher or lower than the thing is not a part of it.
-    highp mat2 unit = reliefSides.y * cells, patches = 1.5 * mat2(reliefArt[1], reliefArt[2]) * unit;
-    highp float top = heightAt(outline + (cells * side.xy)), foot = heightAt(outline - (cells * side.xy));
+    // What is much higher or lower than the thing, right behind its outline, is not a part of it.
+    highp vec2 inside = outline + (0.25 * cells * side.xy);
+    highp float top = heightAt(inside), foot = heightAt(outline - (0.25 * cells * side.xy));
     vec4 spots[45];
     vec4 sum = vec4(0.0);
     float solidity = 0.0, count = 0.0;
     for ( int i = 0; i < 45; i++ ) {
-      highp vec2 at = outline + (unit * (((1.5 + (1.25 * float(i / 9))) * side.xy) + (float((i % 9) - 4) * vec2(-side.y, side.x))));
-      spots[i] = vec4(0.0);
-      if ( abs(heightAt(at) - top) > 0.5 * abs(top - foot) ) continue;
-      vec4 spot = textureGrad(sampler, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), patches[0], patches[1]);
-      spots[i] = vec4(spot.rgb / max(spot.a, 0.001), spot.a);
+      highp vec2 at = outline + (reliefSides.y * cells * (((1.5 + (1.25 * float(i / 9))) * side.xy) + (float((i % 9) - 4) * vec2(-side.y, side.x))));
+      bool counts = abs(heightAt(at) - top) <= 0.5 * abs(top - foot);
+      if ( (i == 44) && (count < 0.5) ) { at = inside; counts = true; } // It is too thin for any of them.
+      spots[i] = counts ? patchAt(at) : vec4(0.0);
+      if ( !counts ) continue;
       float bright = dot(spots[i].rgb, vec3(0.2126, 0.7152, 0.0722));
-      sum += spot.a * bright * bright * bright * bright * vec4(spots[i].rgb, 1.0);
-      solidity += spot.a;
+      sum += spots[i].a * bright * bright * bright * bright * vec4(spots[i].rgb, 1.0);
+      solidity += spots[i].a;
       count += 1.0;
     }
     vec3 most = sum.rgb / max(sum.a, 0.0000001);
@@ -324,7 +331,7 @@ export const PAINT_FRAGMENTS = [paint(`
       for ( int i = 0; i < 45; i++ ) sum += spots[i].a * alike(most, spots[i].rgb, 6.0) * vec4(spots[i].rgb, 1.0);
       if ( sum.a > 0.000001 ) most = sum.rgb / sum.a;
     }
-    paint = vec4(most, 1.0) * (solidity / max(count, 1.0));`),
+    paint = vec4(most, 1.0) * (solidity / count);`),
 paint(`
     vec4 own = textureLod(sampler, vPicture, 0.0), sum = own;
     float total = 1.0;
