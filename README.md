@@ -64,8 +64,8 @@ pictures.
 
 ### What to raise and lower
 
-- **Never the floor that tokens walk on.** Tokens, walls, doors, the grid and lights stay flat, so a raised floor slides
-  about under them. Up to one square high (5 ft) nobody notices.
+- **Never the floor that tokens walk on.** Tokens, the grid, lights and the lines and icons of walls and doors stay flat, so
+  a raised floor slides about under them. Up to one square high (5 ft) nobody notices.
 - Something one square high leans a tenth of a square in the corner of the screen, at any zoom. So 30 ft (6 squares)
   leans about half a square: fine for a pillar or a chain. Mountains can take 60 to 150 ft, pits -20 to -60 ft. A pit
   only shows inside its own outline, so a chasm can go down to -120 ft or more.
@@ -83,11 +83,15 @@ pictures.
   the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
   toothed rim or a row of studs outside it: they stay on the ground as the foot. If a side comes out in the wrong colour,
   such as that of the windows in a rim, move the outline a tenth of a square.
-- **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Leave
-  doors, and the wall right around them, on the ground. Where a raised part runs along a wall that blocks sight, and is
-  nowhere thicker than a square from it, it counts as a wall: players see it, and light falls on it, as on the floor
-  right beside it. A stretch without such a wall is drawn like any raised part. A bigger raised thing with such a wall
-  along its edge shows its sides only to a Gamemaster.
+- **Walls:** one `level` area with the painted walls in it, 10 to 20 ft high, and the pillars listed after it. Leave the
+  doorways out of it. Where a raised part runs along a wall that blocks sight, and is nowhere thicker than a square from
+  it, it counts as a wall: players see it, and light falls on it, as on the floor right beside it. A stretch without such
+  a wall is drawn like any raised part. A bigger raised thing with such a wall along its edge shows its sides only to a
+  Gamemaster.
+- **Doors:** a door that has a picture and an animation in its wall settings stands up by itself between such walls, a little
+  lower than they are, also while it swings or slides. The raised walls have to come within half a square of both its ends,
+  so take them right up to the doorway. The map's own picture is best without the door in it. A door that is only painted
+  on the map can't be raised: leave the wall right around it on the ground too.
 - **Stairs:** a `stairs` area. The front of each step stands up and its back lies on the ground, so a flight joins two
   floors that are both flat. Give outlines that follow the drawn lines, one for each step, from the lowest up. Without
   them, `steps` cuts one outline evenly along `direction`. A `height` of 3 to 8 ft is plenty.
@@ -120,6 +124,7 @@ Positions and lengths are in **grid squares** from the map's top left corner, ac
 | `tiles` | How tiles stand up. |
 | `origin` | Where the areas' positions are measured from, if not the scene's corner. For a map that is a tile: the tile's corner, such as `[4, 2]`. |
 | `backdrop` | The height of the scene's background when the map is a tile over it, such as `-200` for a storm far below. |
+| `doors` | How high the doors stand that have a picture in their wall settings, or `0` to keep them flat. If left out, each goes by the raised walls at both its ends: four fifths of the height of the lower one, all of it for a secret door, and flat if there are none. |
 | `picture`, `white`, `black` | A picture in shades of grey, stretched over the map, that gives every spot a height: `white` is the height of white, `black` that of black. The areas lie on top of it. |
 | `size` | Its size in squares. Not needed to change a scene, but a plan with the wrong size is refused, so it can't end up on the wrong map. |
 | `scene`, `square`, `units`, `map` | The scene's name, how much a square is and in which units, and the file name of its background. `api.read` fills these in, the preview uses them, and changing them does nothing to the scene. |
@@ -223,7 +228,12 @@ else the size has to come from the picture. Positions match a picture of the who
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,
   `base`, `slope` and `direction` in the same flag on tiles (`scripts/plan.mjs`). Taking the module out leaves maps as
   they were.
-- A tile that is selected or being dragged is drawn flat, in line with its frame, unless its settings are open.
+- Foundry draws the picture of a door, and moves it (`DoorMesh`). `scripts/doors.mjs` gives it its height and puts it on the
+  guide, so that players see it. Where it is gets looked up for each frame, so it leans right while it moves. A door that
+  goes down (`descend`) sinks until it lies in the floor. One that goes up (`ascend`) ends up right above its doorway, with
+  its top at the height of the walls. On a v14 scene with several levels, only the doors on the level of the map are raised.
+- A tile that is selected or being dragged is drawn flat, in line with its frame, unless its settings are open. So is a door
+  while its wall is selected.
 - Everyone can set the strength for their own screen. At 0 everything is left to Foundry.
 - One version runs on Foundry v13 and v14. Plans and what is saved are the same on both, so a world that moves to v14 keeps
   its parallax. The differences are in `scripts/plan.mjs` (`mapLevel`, `tileBox`) and `mapMesh` in `scripts/pieces.mjs`.
