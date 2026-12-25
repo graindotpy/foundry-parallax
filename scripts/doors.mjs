@@ -85,7 +85,9 @@ const GUIDE_FRAGMENT = `#version 300 es
     bool edge;
     Seen seen = look(vPicture, edge);
     highp vec2 at = (seen.side > 0.0) ? seen.outline + (inPicture() * seen.into) : seen.at;
-    if ( !within(at) || (textureGrad(doorPicture, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy).a < 0.5) ) discard;
+    // Not what lies around it on the floor, nor where the picture is see-through. Its corners are half see-through.
+    if ( !within(at) || (textureLod(reliefHeights, onSheet(at), 0.0).b < 0.0) ) discard;
+    if ( textureGrad(doorPicture, reliefArt[0] + (at.x * reliefArt[1]) + (at.y * reliefArt[2]), artDx, artDy).a < 0.25 ) discard;
     highp vec2 off = at - vPicture;
     guide = vec4((off.x * doorSides[0]) + (off.y * doorSides[1]), doorReach, 1.0);
   }`;
