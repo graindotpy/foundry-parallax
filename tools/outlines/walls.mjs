@@ -10,12 +10,13 @@ import { areaOf } from "./join.mjs";
 /**
  * How wide the walls that the tool knows are painted, in squares: the whole strip, and how far the paint reaches from the
  * wall's line, on the left and on the right of somebody who follows it. Measured on pictures, as far out as the line drawn
- * around the wall is solid nearly all along it. Where a wall has blocks that stick out, it is up to those.
+ * around the wall is solid on average, so that it is raised too, but no floor beside it. Where a wall has blocks that stick
+ * out, it is up to those.
  */
 const PAINT = Object.freeze({
-  Weathered_Stone_Wall: { strip: 0.25, left: 0.105, right: 0.101 },
-  Crenellated_Stone_Wall: { strip: 0.25, left: 0.105, right: 0.104 },
-  battlements: { strip: 0.28, left: 0.125, right: 0.125 }
+  Weathered_Stone_Wall: { strip: 0.25, left: 0.108, right: 0.104 },
+  Crenellated_Stone_Wall: { strip: 0.25, left: 0.108, right: 0.107 },
+  battlements: { strip: 0.28, left: 0.128, right: 0.128 }
 });
 
 /** How wide a wall is taken to be as long as nobody knows better. */

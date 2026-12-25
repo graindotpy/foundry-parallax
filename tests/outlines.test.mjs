@@ -170,7 +170,7 @@ test("a window with a thin pane is thin there, unless the map is too large to dr
 
 test("the tool knows how wide some walls are painted, and says so if it doesn't", () => {
   const line = [[1, 1], [9, 1]], { area, notes } = painted([wall(line, { texture: "res://a/Weathered_Stone_Wall.png" })], { size: undefined });
-  near(area.outline, [[[1, 0.895], [9, 0.895], [9, 1.101], [1, 1.101]]]);
+  near(area.outline, [[[1, 0.892], [9, 0.892], [9, 1.104], [1, 1.104]]]);
   assert.deepEqual(notes, []);
   const other = painted([wall(line)], { size: undefined });
   near(other.area.outline, [[[1, 0.875], [9, 0.875], [9, 1.125], [1, 1.125]]]);
