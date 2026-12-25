@@ -5,7 +5,7 @@
 import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
 import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
-import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
+import { LEAN, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const TILE_CELLS = 512;
@@ -131,6 +131,9 @@ function makeLayers() {
       if ( liesNearHeights(near, sheet) ) return { ...made, piece: followingPiece(field, sheet), near: nearby, heights };
     }
     if ( !given || (given.shape === "auto") ) return { ...made, piece: standingPiece({ shape: "level", height: 0 }) };
+    if ( (given.shape !== "backdrop") && (field.low || field.high) ) {
+      made.ground = { piece: groundPiece(field, placeOnSheet(field, corners), plan.square), near: nearby, heights };
+    }
     if ( ["rooted", "leaning"].includes(given.shape) ) {
       const scale = Math.min(1, TILE_CELLS / Math.max(image.width, image.height));
       const cols = Math.ceil(image.width * scale), rows = Math.ceil(image.height * scale), pixels = readPixels(image, cols, rows);
@@ -154,7 +157,8 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", size: "2fv"
+  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", size: "2fv",
+  groundSheet: "2fv", groundScale: "2fv", groundRange: "2fv", groundSides: "2fv", groundSkip: "1i", groundMargin: "1f"
 };
 
 /** Where a place on the map is on the screen. */
@@ -171,11 +175,12 @@ function draw(program, layers) {
   const clip = [...onScreen(0, 0), ...onScreen(ACROSS, DOWN)];
   gl.viewport(0, 0, width, height);
   gl.clear(gl.COLOR_BUFFER_BIT);
-  for ( const { corners, cutOff, piece, texture, near, heights } of layers ) {
+  for ( const { corners, cutOff, piece, texture, near, heights, ground = { piece: null, near, heights } } of layers ) {
     const spots = [0, 2, 4, 6].flatMap(i => onScreen(corners[i], corners[i + 1]));
-    const values = { size: [width, height], reliefArt: [0, 0, 1, 0, 0, 1], ...shaderValues(piece, spots, looking, cutOff ? clip : undefined) };
+    const values = { size: [width, height], reliefArt: [0, 0, 1, 0, 0, 1], ...shaderValues(piece, spots, looking, cutOff ? clip : undefined, ground.piece) };
     for ( const [name, value] of Object.entries(values) ) gl[`uniform${KINDS[name]}`](gl.getUniformLocation(program, name), value);
-    for ( const [i, [name, bound]] of Object.entries({ sampler: texture, reliefHeights: heights, reliefNear: near }).entries() ) {
+    const pictures = { sampler: texture, reliefHeights: heights, reliefNear: near, groundHeights: ground.heights, groundNear: ground.near };
+    for ( const [i, [name, bound]] of Object.entries(pictures).entries() ) {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, bound);
       gl.uniform1i(gl.getUniformLocation(program, name), i);

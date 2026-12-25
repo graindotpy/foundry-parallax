@@ -61,7 +61,9 @@ A tile that lies on the floor follows the heights of the map by itself. For anyt
 | Rooted | Its outline stays on the ground and it rises to its middle | Rocks, hills, trees, tents |
 | Leaning | One end is on the ground and it rises to the other end | Leaning spires, ramps, fallen pillars |
 
-While a tile is selected it is drawn flat, so it lines up with its frame and is easy to place.
+A tile with a height goes behind the higher parts of the map, so you don't see a lamp on the far side of a raised wall until you move round it. If a tile disappears for no good reason, it is probably lower than the thing it lies on. Give a roof at least the height of its walls.
+
+While a tile is selected it is drawn flat and in front of the map, so it lines up with its frame and is easy to place.
 
 ### Scenes with several levels
 

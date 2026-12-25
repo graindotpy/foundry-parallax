@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  LEAN, coveredArea, followingPiece, fromPicture, leanPerUnit, liesOnMap, openSides, shaderValues, standingPiece, toPicture
+  LEAN, coveredArea, followingPiece, fromPicture, groundPiece, leanPerUnit, liesOnMap, openSides, shaderValues, standingPiece, toPicture
 } from "../scripts/view.mjs";
 
 const near = (actual, expected, slack, what) => assert.ok(Math.abs(actual - expected) <= slack, `${what ?? "value"}: ${actual}, expected ${expected}`);
@@ -44,6 +44,19 @@ test("heights from the sheet are measured from the piece's foot", () => {
   const map = shaderValues(followingPiece({ low: -40, high: 60, cols: 640, rows: 480, cells: 32 }, [0, 0, 0.5, 0, 0, 0.5]), corners, view);
   assert.deepEqual([map.reliefScale, map.reliefRange], [[0, lean], [-40 * lean, 60 * lean]]);
   assert.deepEqual(map.reliefSides, [1.6, 0.64], "320 cells lie along the 200 pixels of its top side, and 0.64 in a 50th of a square");
+});
+
+test("the map around a standing picture is measured as the map itself is, and has to be a foot higher to hide it", () => {
+  const corners = [1000, 500, 1200, 500, 1200, 700, 1000, 700], field = { low: -40, high: 60, cols: 640, rows: 480, cells: 32 }, sheet = [0.2, 0.1, 0.5, 0, 0, 0.5];
+  const map = shaderValues(followingPiece(field, sheet), corners, view);
+  const values = shaderValues(standing("level", 12), corners, view, undefined, groundPiece(field, sheet, 5));
+  for ( const key of ["Sheet", "Scale", "Range", "Sides", "Skip"] ) assert.deepEqual(values[`ground${key}`], map[`relief${key}`], key);
+  near(values.groundMargin, leanPerUnit(view), 1e-9);
+  assert.deepEqual(values.reliefRange, [12 * leanPerUnit(view), 12 * leanPerUnit(view)]);
+  for ( const height of [-1e6, 0] ) {
+    const { groundRange, reliefRange } = shaderValues(standing("level", height), corners, view);
+    assert.ok(groundRange[1] < reliefRange[0], "without a map around it nothing is high enough");
+  }
 });
 
 test("a backdrop is only drawn within the map, however far away it is", () => {

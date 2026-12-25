@@ -215,10 +215,10 @@ export const heightAboveFloor = (tile, scene) => tile.elevation - elevations(sce
 /** Does this tile hang above the tokens? */
 export const isOverhead = (tile, scene) => tile.elevation >= elevations(scene).ceiling;
 
-/** Is this tile on the level of the map? Without any levels of its own it is on all of them. */
-function isOnMapLevel(tile, scene) {
+/** Is this tile or wall on the level of the map? Without any levels of its own it is on all of them. */
+export function isOnMapLevel({ levels }, scene) {
   const level = mapLevel(scene);
-  return !level || !tile.levels?.size || tile.levels.has(level.id);
+  return !level || !levels?.size || levels.has(level.id);
 }
 
 /** Does this tile lie on the floor of the map, so that it follows the map's heights if it has none of its own? */

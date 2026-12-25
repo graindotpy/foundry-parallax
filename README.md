@@ -78,6 +78,10 @@ pictures.
   area of height 0.
 - A chain or a beam that runs from a wall up to something higher is a `leaning` tile: `base` is the height of its lower end
   and `height` that of its upper end. If its foot is painted on the floor too, give that an area that leans along.
+- A tile with a height goes behind what is higher on the map and stands in front of it, such as a lamp on the far side of a
+  raised wall. A fifth of a square (1 ft) of difference is enough. So give each tile its true height: a roof has to be as
+  high as the walls it lies on, and what stands on a platform needs the height of that as its `base`. If it is lower than
+  that, it is inside the thing and can't be seen.
 - The sides of a `level` or `leaning` area get the colour of the strip of the picture just inside the outline, and the
   sides of a pit that of the ground around it. The dark line drawn around the thing doesn't count. So put the outline on
   the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
@@ -203,6 +207,10 @@ else the size has to come from the picture. Positions match a picture of the who
   `c + (p - c) * (1 + lean)`. For each pixel the shader looks along the line of sight, from the highest part of the
   picture down, and shows the first part it meets. That is why a mountain's foot stays put while its peak hides what is
   behind it (`scripts/view.mjs`).
+- For a tile with heights of its own the shader also follows that line of sight through the heights of the map. A pixel is
+  left out if the map is met first, a fifth of a square or more higher than the tile is there. That margin keeps in view
+  what only touches: a chain across pillars of its own height, or a lamp whose back plate reaches a hair into its wall. On
+  a slope that is higher than the tile, only what stands up from the slope hides it.
 - Outlines become one sheet of heights per map, with up to 32 cells along a square (`scripts/heights.mjs`). Cells next to
   a sheer side hold the height on both sides of it and how far away it is, so it is drawn exactly at its outline however
   close the view is. A second sheet with the lowest and highest height around each square lets the shader skip flat
@@ -229,7 +237,8 @@ else the size has to come from the picture. Positions match a picture of the who
   its parallax. The differences are in `scripts/plan.mjs` (`mapLevel`, `tileBox`) and `mapMesh` in `scripts/pieces.mjs`.
 - On a v14 scene with several levels, the heights belong to the level that the scene was made with. They show wherever that
   level's picture does, also from a level above it. Pictures of other levels are flat, and tiles that are only on other
-  levels don't follow the heights (`api.read` calls them `overhead`), but can have a shape and a height of their own.
+  levels don't follow the heights or go behind them (`api.read` calls them `overhead`), but can have a shape and a height
+  of their own.
 
 ## Development
 

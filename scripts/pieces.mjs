@@ -5,10 +5,10 @@
  * selecting a tile all work as if everything were flat.
  */
 import { greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "./heights.mjs";
-import { MOD, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
+import { MOD, isOnMapLevel, liesOnFloor, mapLevel, mapPicture, readScene, readTile } from "./plan.mjs";
 import { makeReliefShader } from "./shader.mjs";
 import { clearSight, shapeSight } from "./sight.mjs";
-import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
+import { LEAN, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "./view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const MOST_CELLS = 512;
@@ -20,6 +20,7 @@ const MOST_CELLS = 512;
  * @property {PIXI.Texture} heights           Its sheet of heights
  * @property {string} source                  What its own heights were made from; empty when they are shared
  * @property {boolean} cutOff                 Is it cut off at the edge of the map?
+ * @property {boolean} behindMap              Can it go behind higher parts of the map?
  * @property {typeof PrimaryBaseSamplerShader} shaderClass    The shader it had before
  * @property {() => void} onDestroyed         Clears up when Foundry removes the picture
  */
@@ -76,7 +77,8 @@ export function shapeScene() {
 
 /** Give a tile the heights in its settings. */
 export function shapeTile(tile) {
-  if ( tile.mesh ) shape(tile.mesh, readTile(tile.document.flags[MOD], !liesOnFloor(tile.document, canvas.scene)));
+  const { mesh, document } = tile;
+  if ( mesh ) shape(mesh, readTile(document.flags[MOD], !liesOnFloor(document, canvas.scene)), isOnMapLevel(document, canvas.scene));
 }
 
 /** Forget the scene that is leaving the screen. */
@@ -104,8 +106,9 @@ export function setFlat(value) {
  * Give a picture heights, or take them away.
  * @param {PrimarySpriteMesh} mesh
  * @param {{shape: string, height?: number, base?: number, slope?: number, direction?: number}|null} settings
+ * @param {boolean} [onMap=true]    Is it on the level of the map? Then what is higher there hides it.
  */
-function shape(mesh, settings) {
+function shape(mesh, settings, onMap = true) {
   if ( mesh.destroyed ) return;
   const corners = sceneCorners(mesh);
   const follows = settings?.shape === "auto";
@@ -125,6 +128,8 @@ function shape(mesh, settings) {
 
   relief.cutOff = liesOnMap(corners, canvas.dimensions.sceneRect);
   relief.piece = follows ? followingPiece(field, sheet) : standingPiece(settings);
+  // From Foundry v14 on, the level on screen can be one from which the map isn't seen.
+  relief.behindMap = onMap && !follows && (settings.shape !== "backdrop") && (mapLevel(canvas.scene)?.isVisible ?? true);
   if ( ["rooted", "leaning"].includes(settings.shape) ) {
     if ( !relief.source || !isHeld(mesh) ) makeHeights(mesh, relief, settings, corners);
   }
@@ -292,11 +297,14 @@ function place(mesh, uniforms) {
   const { a, d, tx, ty } = canvas.stage.worldTransform;
   const { left, top, right, bottom } = canvas.dimensions.sceneRect;
   const clip = relief.cutOff ? [(left * a) + tx, (top * d) + ty, (right * a) + tx, (bottom * d) + ty] : undefined;
-  Object.assign(uniforms, shaderValues(relief.piece, mesh.vertexData, currentView(mesh), clip));
+  const ground = (relief.behindMap && field) ? groundPiece(field, placeOnSheet(field, inSquares(sceneCorners(mesh))), canvas.dimensions.distance) : null;
+  Object.assign(uniforms, shaderValues(relief.piece, mesh.vertexData, currentView(mesh), clip, ground));
   const [u0, v0, u1, v1, , , u3, v3] = mesh.uvs;
   uniforms.reliefArt = [u0, v0, u1 - u0, v1 - v0, u3 - u0, v3 - v0];
   uniforms.reliefHeights = relief.heights;
   uniforms.reliefNear = relief.piece.follows ? field.nearby : PIXI.Texture.WHITE;
+  uniforms.groundHeights = ground ? field.heights : PIXI.Texture.WHITE;
+  uniforms.groundNear = ground ? field.nearby : PIXI.Texture.WHITE;
 }
 
 /** A leaning picture covers more of the screen, so Foundry must not skip drawing it as soon as its true place is off screen. */
