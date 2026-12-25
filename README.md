@@ -82,7 +82,7 @@ pictures.
 - A tile with a height goes behind what is higher on the map and stands in front of it, such as a lamp on the far side of a
   raised wall. A fifth of a square (1 ft) of difference is enough. So give each tile its true height: a roof has to be as
   high as the walls it lies on, and what stands on a platform needs the height of that as its `base`. If it is lower than
-  that, it is inside the thing and can't be seen.
+  that, it is inside the thing and can't be seen. Which of two tiles is in front still goes by their elevation and order.
 - The sides of a `level` or `leaning` area get the colour of the strip of the picture just inside the outline, and the
   sides of a pit that of the ground around it. The dark line drawn around the thing doesn't count. So put the outline on
   the outer edge of that line, to a hundredth of a square: for a pillar, take a picture three squares wide. Leave feet, a
