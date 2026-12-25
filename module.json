@@ -2,7 +2,7 @@
   "id": "grainserver-parallax",
   "title": "[Grainserver] Parallax",
   "description": "Gives maps depth: mountains, walls, stairs and hanging chains lean as you move the view, and pits sink into the floor.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "authors": [{ "name": "graindotpy" }],
   "compatibility": { "minimum": "13", "verified": "14.371", "maximum": "14" },
   "esmodules": ["scripts/main.mjs"],

@@ -59,6 +59,25 @@ function read(scene) {
   return readPlan(scene, mapOf(scene));
 }
 
+/** Save the changes to a scene and its tiles: all of them, or none if Foundry or another module doesn't let one through. */
+async function save(scene, flags, tiles) {
+  const back = tiles.map(({ _id, flags }) => {
+    const saved = scene.tiles.get(_id)._source.flags[MOD] ?? {};
+    return { _id, flags: { [MOD]: Object.fromEntries(Object.keys(flags[MOD]).map(key => [key, saved[key] ?? null])) } };
+  });
+  let done = [];
+  try {
+    if ( tiles.length ) done = await scene.updateEmbeddedDocuments("Tile", tiles);
+    const all = (done.length === tiles.length) && (!Object.keys(flags).length || await scene.update({ flags: { [MOD]: flags } }));
+    if ( !all ) throw new Error(game.i18n.localize("GSPX.Problem.Stopped"));
+  }
+  catch ( error ) {
+    const changed = back.filter(({ _id }) => done.some(tile => tile.id === _id) && scene.tiles.has(_id));
+    if ( changed.length ) await scene.updateEmbeddedDocuments("Tile", changed);
+    throw new Error(game.i18n.format("GSPX.Problem.NotSaved", { scene: scene.name, reason: error.message }), { cause: error });
+  }
+}
+
 /**
  * Change a scene to follow a plan. Everything is checked first, and nothing is saved if anything is wrong.
  * @param {Scene|string} scene    A scene, or its id or name. It does not have to be on screen.
@@ -66,12 +85,15 @@ function read(scene) {
  * @param {object} [options]
  * @param {boolean} [options.replace=false]    Also remove the areas and settings that the plan leaves out
  * @param {boolean} [options.dryRun=false]     Only check and report, without saving
- * @returns {Promise<{scene: string, saved: boolean, added: string[], changed: string[], removed: string[],
- *   tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to go back to
- * @throws {Error} With everything that is wrong with the plan
+ * @returns {Promise<{scene: string, saved: boolean, settings: string[], added: string[], changed: string[],
+ *   removed: string[], tiles: string[], warnings: string[], before: object}>}    What changed, and the plan from before to
+ *   go back to
+ * @throws {Error} With everything that is wrong with the plan, or why it couldn't be saved
  */
-async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
+async function apply(scene, plan, { replace = false, dryRun = false, ...others } = {}) {
   scene = findScene(scene);
+  const [key] = Object.keys(others); // Such as a misspelt dryRun, with which the plan would be saved.
+  if ( key ) throw new Error(game.i18n.format("GSPX.Problem.Unknown", { item: "apply", key, known: "replace, dryRun" }));
   const before = read(scene);
   let change;
   try { change = changePlan(scene, mapOf(scene), plan, { replace }); }
@@ -81,10 +103,7 @@ async function apply(scene, plan, { replace = false, dryRun = false } = {}) {
     throw new Error([game.i18n.format("GSPX.Problem.Refused", { scene: scene.name }), ...problems].join("\n"), { cause: error });
   }
   const { flags, tiles, report } = change;
-  if ( !dryRun ) {
-    if ( Object.keys(flags).length ) await scene.update({ flags: { [MOD]: flags } });
-    if ( tiles.length ) await scene.updateEmbeddedDocuments("Tile", tiles);
-  }
+  if ( !dryRun ) await save(scene, flags, tiles);
   return { scene: scene.name, saved: !dryRun, ...report, warnings: report.warnings.map(inWords("Warning")), before };
 }
 
@@ -124,10 +143,14 @@ Hooks.on("canvasTearDown", clearScene);
 Hooks.on("refreshTile", shapeTile);
 
 Hooks.on("updateTile", (tile, changes) => {
-  if ( !(("flags" in changes) || ("levels" in changes)) || !tile.object ) return;
-  shapeTile(tile.object);
-  drawLabels();
+  if ( (("flags" in changes) || ("levels" in changes)) && tile.object ) shapeTile(tile.object);
 });
+
+// The names and boxes in the heights view go along with their tiles, of which many can change at once.
+const tilesChanged = foundry.utils.debounce(drawLabels, 100);
+for ( const change of ["create", "update", "delete"] ) {
+  Hooks.on(`${change}Tile`, tile => { if ( tile.parent?.isView ) tilesChanged(); });
+}
 
 Hooks.on("updateScene", (scene, changes) => {
   if ( !("flags" in changes) || !scene.isView ) return;
@@ -135,11 +158,17 @@ Hooks.on("updateScene", (scene, changes) => {
   drawLabels();
 });
 
-// Raised walls look at the scene's walls to tell where they are seen from. Pasting can make many at once.
+// Raised walls look at the scene's walls to tell where they are seen from, and doors stand between them. Pasting can make many
+// at once.
 const wallsChanged = foundry.utils.debounce(shapeScene, 100);
 for ( const change of ["create", "update", "delete"] ) {
   Hooks.on(`${change}Wall`, wall => { if ( wall.parent?.isView ) wallsChanged(); });
 }
+
+// The picture of a door is added once it has been loaded, which can be later than the wall that it belongs to.
+Hooks.once("canvasInit", ({ primary }) => {
+  primary.on("childAdded", mesh => { if ( mesh instanceof foundry.canvas.containers.DoorMesh ) wallsChanged(); });
+});
 
 Hooks.on("updateLevel", level => {
   if ( !level.parent?.isView ) return;

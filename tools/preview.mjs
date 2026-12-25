@@ -47,7 +47,7 @@ export function checkPlan(plan, scene = plan) {
     _id: scene.id ?? "preview", name: scene.scene ?? "Map", flags: { [MOD]: {} }, tokens: [], foregroundElevation: 0,
     background: { src: scene.map ?? "" }, grid: { size: 1, distance: scene.square ?? 5, units: scene.units ?? "ft" }
   };
-  data.tiles = placed.map(({ tile, picture, at: [x, y, width, height], rotation = 0, elevation, overhead, hidden = false }) => ({
+  data.tiles = placed.map(({ tile = null, picture, at: [x, y, width, height], rotation = 0, elevation, overhead, hidden = false }) => ({
     _id: tile, texture: { src: picture ?? tile }, x, y, width, height, rotation, hidden, flags: {},
     elevation: elevation ?? (overhead ? data.grid.distance * 4 : 0)
   }));
@@ -55,7 +55,8 @@ export function checkPlan(plan, scene = plan) {
   const use = wanted => {
     const { flags, tiles, report } = changePlan(data, map, wanted);
     Object.assign(data.flags[MOD], flags);
-    for ( const { _id, flags } of tiles ) data.tiles.find(tile => tile._id === _id).flags = flags;
+    // Tiles without an id of their own go by their picture, and those with the same one have the same settings.
+    for ( const tile of data.tiles ) tile.flags = tiles.find(({ _id }) => _id === tile._id)?.flags ?? tile.flags;
     return report;
   };
   try {
@@ -64,7 +65,8 @@ export function checkPlan(plan, scene = plan) {
     // Which tiles lie on the floor also depends on the scene's levels, which a plan doesn't list.
     const checked = readPlan(data, map);
     for ( const [i, { overhead }] of placed.entries() ) checked.tiles[i].overhead = overhead ?? checked.tiles[i].overhead;
-    return { plan: checked, warnings, report };
+    const { warnings: more, ...changes } = report;
+    return { plan: checked, warnings: [...warnings, ...more.map(warning => inWords("Warning", warning))], report: changes };
   }
   catch ( error ) {
     if ( !(error instanceof PlanError) ) throw error;
@@ -94,7 +96,8 @@ export function makePage(plan, pictures) {
 /**
  * Take a picture of the page with the Chrome on this computer.
  * @param {string} page
- * @param {string} look    The view: "heights", or "across,down,width" in squares, or both: "9,12,20,heights"
+ * @param {string} look    The view: "heights", or "across,down,width" in squares, or both: "9,12,20,heights". Three more
+ *                         numbers enlarge a part of it: "9,12,20,2,3,4"
  * @param {string} file
  */
 function takePicture(page, look, file) {

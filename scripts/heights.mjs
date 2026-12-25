@@ -9,6 +9,13 @@
 const MOST_CELLS = 2_500_000;
 const FINEST = 32;
 
+/** The same for the sheet of a block. That is fine enough for a candle, and BEHIND in view.mjs stays within AROUND. */
+const MOST_BLOCK_CELLS = 512 * 512;
+const FINEST_BLOCK = 128;
+
+/** The most cells along one side of the sheet: there are graphics cards that can't hold a longer picture. */
+const LONGEST = 4096;
+
 /* -------------------------------------------- */
 /*  How a piece rises                           */
 /* -------------------------------------------- */
@@ -118,52 +125,6 @@ export function leaningRise(solid, cols, rows, { cellWidth = 1, cellHeight = 1, 
   return rise;
 }
 
-/**
- * How one step of a flight of stairs rises: its back lies on the ground and it goes up evenly to its front, which faces
- * down the stairs. The step can be curved.
- * @param {ArrayLike<number|boolean>} solid
- * @param {number} cols
- * @param {number} rows
- * @param {number} [direction=0]    Which way the stairs go up: 0 is the top of the map, 90 its right side
- * @returns {Float32Array}          0 (the back) to 1 (the front) for each cell of the step and those right around it
- */
-export function stepRise(solid, cols, rows, direction = 0) {
-  const angle = (direction * Math.PI) / 180, up = [Math.sin(angle), -Math.cos(angle)];
-  const holds = (x, y) => (x >= 0) && (y >= 0) && (x < cols) && (y < rows) && !!solid[(y * cols) + x];
-  const reach = (x, y, way) => {
-    let far = 1;
-    while ( holds(Math.round(x + (way * far * up[0])), Math.round(y + (way * far * up[1]))) ) far++;
-    return far - 0.5;
-  };
-  let rise = new Float32Array(cols * rows).fill(-1);
-  for ( let y = 0, i = 0; y < rows; y++ ) {
-    for ( let x = 0; x < cols; x++, i++ ) {
-      if ( !solid[i] ) continue;
-      const back = reach(x, y, 1), front = reach(x, y, -1);
-      rise[i] = back / (back + front);
-    }
-  }
-  // The cells around it go by the ones next to them, because a sheer side is read from both sides of its outline.
-  for ( let pass = 0; pass < 2; pass++ ) {
-    const known = rise;
-    rise = known.slice();
-    for ( let y = 0, i = 0; y < rows; y++ ) {
-      for ( let x = 0; x < cols; x++, i++ ) {
-        if ( known[i] >= 0 ) continue;
-        let sum = 0, count = 0;
-        for ( let v = Math.max(0, y - 1); v <= Math.min(rows - 1, y + 1); v++ ) {
-          for ( let u = Math.max(0, x - 1); u <= Math.min(cols - 1, x + 1); u++ ) {
-            const beside = known[(v * cols) + u];
-            if ( beside >= 0 ) { sum += beside; count++; }
-          }
-        }
-        if ( count ) rise[i] = sum / count;
-      }
-    }
-  }
-  return rise.map(value => Math.max(0, value));
-}
-
 /** How much of a tile's outline stays on the ground, in cells, so that its soft edge does too. */
 const FOOT = 1.5;
 
@@ -221,35 +182,71 @@ export function distanceToLine(x, y, [x1, y1], [x2, y2]) {
   return Math.hypot(x - x1 - (along * dx), y - y1 - (along * dy));
 }
 
+/** The spots halfway from the middle of an edge to the nearest of these lines straight across from it, on both sides of the edge. */
+function halfwayAcross([[x1, y1], [x2, y2]], lines) {
+  const x = (x1 + x2) / 2, y = (y1 + y2) / 2, dx = y1 - y2, dy = x2 - x1;
+  const away = lines.map(([[a, b], [c, d]]) => {
+    const turn = (dx * (d - b)) - (dy * (c - a)), along = (((a - x) * dy) - ((b - y) * dx)) / turn;
+    return (along >= 0) && (along <= 1) ? (((a - x) * (d - b)) - ((b - y) * (c - a))) / turn : 0;
+  });
+  return [Math.max(...away.filter(t => t < -1e-9)), Math.min(...away.filter(t => t > 1e-9))].filter(Number.isFinite)
+    .map(t => [x + ((t * dx) / 2), y + ((t * dy) / 2)]);
+}
+
+/** A spot with this much of the most room that there is for a label will do, if it is nearer the middle. */
+const ROOMY = 0.8;
+
 /**
- * A spot well inside a part, for its label: of a grid of spots, the one furthest from the part's outline and holes.
+ * A spot well inside a part, for its label: of a grid of spots, those that are about as far from the part's outline and
+ * holes as any, and of these the one nearest the middle. What is so thin that the whole grid misses it gets its label
+ * halfway across.
  * @param {[number, number][][]} rings        The part
  * @param {[number, number][][][]} [above]    Parts that may lie on top of it, to keep clear of if there is room
  * @returns {[number, number]}
  */
 export function labelSpot(rings, above = []) {
-  // From the middle outwards, so that of equally good spots the one nearest the middle is taken.
-  const steps = Array.from({ length: 23 }, (_, i) => 0.5 + (((i % 2) ? -(i + 1) : i) / 48));
+  const steps = Array.from({ length: 23 }, (_, i) => (i + 1) / 24);
   const reach = ([ring]) => [0, 1].map(axis => ring.map(point => point[axis])).flatMap(values => [Math.min(...values), Math.max(...values)]);
-  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top;
+  const [left, right, top, bottom] = reach(rings), across = right - left, down = bottom - top, middle = [left + (across / 2), top + (down / 2)];
   const covers = above.filter(part => { const [l, r, t, b] = reach(part); return (l < right) && (r > left) && (t < bottom) && (b > top); });
   const edges = [rings, ...covers].flat().flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
   const isOn = (part, x, y) => part.filter(ring => inRing(ring, x, y)).length === 1;
-  let best = null, most = 0;
-  for ( const u of steps ) {
-    for ( const v of steps ) {
-      const x = left + (across * u), y = top + (down * v);
-      if ( !isOn(rings, x, y) || covers.some(part => isOn(part, x, y)) ) continue;
-      const away = Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to)));
-      if ( away > most + 1e-9 ) { most = away; best = [x, y]; }
-    }
-  }
-  return best ?? (covers.length ? labelSpot(rings) : [left + (across / 2), top + (down / 2)]);
+  const clear = spots => spots.filter(([x, y]) => isOn(rings, x, y) && !covers.some(part => isOn(part, x, y)))
+    .map(([x, y]) => ({ at: [x, y], room: Math.min(...edges.map(([from, to]) => distanceToLine(x, y, from, to))), off: Math.hypot(x - middle[0], y - middle[1]) }));
+  let spots = clear(steps.flatMap(u => steps.map(v => [left + (across * u), top + (down * v)])));
+  if ( !spots.length ) spots = clear(edges.flatMap(edge => halfwayAcross(edge, edges)));
+  if ( !spots.length ) return covers.length ? labelSpot(rings) : middle;
+  const enough = ROOMY * Math.max(...spots.map(({ room }) => room));
+  return spots.filter(({ room }) => room >= enough).reduce((best, spot) => (spot.off < best.off ? spot : best)).at;
 }
 
-/** How finely to divide a map of this many squares into cells: the number of cells along one side of a square. */
-export function cellsPerSquare(across, down) {
-  return Math.min(FINEST, Math.max(1, Math.floor(Math.sqrt(MOST_CELLS / (across * down)))));
+/**
+ * The names and heights to write on a map: one for each part of an area, and one for a whole flight of stairs.
+ * @param {ReturnType<import("./plan.mjs").readArea>[]} areas
+ * @returns {{name: string, height: number, spot: [number, number]}[]}
+ */
+export function areaLabels(areas) {
+  const labels = [];
+  for ( const [i, { name, shape, height, parts }] of areas.entries() ) {
+    const above = areas.slice(i + 1).flatMap(area => area.parts), middle = Math.floor(parts.length / 2);
+    for ( const [n, part] of parts.entries() ) {
+      if ( (shape === "stairs") && (n !== middle) ) continue;
+      labels.push({ name, height, spot: labelSpot(part, [...parts.slice(n + 1), ...above]) });
+    }
+  }
+  return labels;
+}
+
+/**
+ * How finely to divide a map of this many squares into cells: the number of cells along one side of a square.
+ * @param {number} across
+ * @param {number} down
+ * @param {number} [most]      For a block: the most cells in all, and along one side of a square
+ * @param {number} [finest]
+ */
+export function cellsPerSquare(across, down, most = MOST_CELLS, finest = FINEST) {
+  const fit = Math.min(LONGEST / Math.ceil(Math.max(across, down)), Math.sqrt(most / (across * down)));
+  return Math.min(finest, Math.max(1, Math.floor(fit)));
 }
 
 /** Cells this near a sheer side have the height on both sides of it, so that the side is exactly at the outline... */
@@ -258,49 +255,165 @@ const BESIDE = 1.5;
 /** ...and out to here they know which side of it they are on. */
 const AROUND = 3;
 
+/** Where an outline bends less than this (35 degrees), its sides are shaded as one curve. A sharper bend is a corner. */
+const CURVE = 0.82;
+
+/** How far that shading goes on along a straight stretch, in squares. */
+const BLEND = 0.6;
+
+/**
+ * The edges of a part: where they start and end, and which way is into the part: along the edge (inwards), and at both its
+ * ends, where that is halfway between the two edges that meet there unless they make a corner.
+ * @param {[number, number][][]} rings    The part's outline and the holes in it
+ */
+function edgesOf(rings) {
+  return rings.flatMap((ring, hole) => {
+    // Where a rounded ring closes, it can go back for less than half a cell. That bit would face the wrong way.
+    const points = ring.filter(([x, y], i) => {
+      const [x1, y1] = ring.at(i - 1), [x2, y2] = ring[(i + 1) % ring.length], before = Math.hypot(x - x1, y - y1);
+      return (before > 0.5) || (((x - x1) * (x2 - x)) + ((y - y1) * (y2 - y)) >= -0.5 * before * Math.hypot(x2 - x, y2 - y));
+    });
+    let area = 0;
+    let edges = points.map(([x1, y1], i) => {
+      const [x2, y2] = points[(i + 1) % points.length], length = Math.hypot(x2 - x1, y2 - y1);
+      area += (x1 * y2) - (x2 * y1);
+      return { x1, y1, x2, y2, length, inwards: [(y1 - y2) / length, (x2 - x1) / length] };
+    });
+    edges = edges.filter(({ length }) => length > 0);
+    if ( (area < 0) !== (hole > 0) ) for ( const edge of edges ) edge.inwards = edge.inwards.map(value => -value);
+    const meet = ({ inwards: [ax, ay] }, { inwards: [bx, by] }) => {
+      const cos = (ax * bx) + (ay * by), size = Math.sqrt(2 + (2 * cos));
+      return (cos > CURVE) ? [(ax + bx) / size, (ay + by) / size] : [ax, ay];
+    };
+    for ( const [i, edge] of edges.entries() ) {
+      edge.start = meet(edge, edges.at(i - 1));
+      edge.end = meet(edge, edges[(i + 1) % edges.length]);
+    }
+    return edges;
+  });
+}
+
 /**
  * How deep inside a part the middle of each cell is, in cells: below 0 outside it, and never more than AROUND either way.
- * @param {[number, number][][]} rings    The part's outline and the holes in it, in cells
+ * @param {ReturnType<typeof edgesOf>} edges    The part's edges, in cells
  * @param {number} left                   The first column and row to look at, and how many
  * @param {number} top
  * @param {number} cols
  * @param {number} rows
- * @returns {Float32Array}
+ * @returns {{depth: Float32Array, nearest: Int32Array}}    With the number of the nearest edge, for cells nearer than AROUND
  */
-function depthInside(rings, left, top, cols, rows) {
-  const depth = new Float32Array(cols * rows).fill(AROUND);
-  const edges = rings.flatMap(ring => ring.map((from, i) => [from, ring[(i + 1) % ring.length]]));
+function depthInside(edges, left, top, cols, rows) {
+  const depth = new Float32Array(cols * rows).fill(AROUND * AROUND), nearest = new Int32Array(cols * rows);
 
-  // How far are the cells along the outline from it?
-  for ( const [from, to] of edges ) {
-    const [[x1, y1], [x2, y2]] = [from, to], dy = y2 - y1;
-    const reach = dy ? (AROUND * Math.hypot(x2 - x1, dy)) / Math.abs(dy) : Infinity;
+  // How far are the cells along the outline from it, squared?
+  for ( const [n, { x1, y1, x2, y2, length }] of edges.entries() ) {
+    const dx = x2 - x1, dy = y2 - y1, slant = dy ? (AROUND * length) / Math.abs(dy) : Infinity;
     const first = Math.max(0, Math.floor(Math.min(y1, y2) - AROUND - top)), last = Math.min(rows - 1, Math.ceil(Math.max(y1, y2) + AROUND - top));
     for ( let row = first; row <= last; row++ ) {
-      const y = top + row + 0.5, on = dy ? x1 + (((y - y1) * (x2 - x1)) / dy) : x1;
-      const start = Math.max(0, Math.floor(Math.max(Math.min(x1, x2) - AROUND, on - reach) - left - 0.5));
-      const end = Math.min(cols - 1, Math.ceil(Math.min(Math.max(x1, x2) + AROUND, on + reach) - left - 0.5));
+      const y = top + row + 0.5, on = dy ? x1 + (((y - y1) * dx) / dy) : x1;
+      const start = Math.max(0, Math.floor(Math.max(Math.min(x1, x2) - AROUND, on - slant) - left - 0.5));
+      const end = Math.min(cols - 1, Math.ceil(Math.min(Math.max(x1, x2) + AROUND, on + slant) - left - 0.5));
       for ( let col = start, i = (row * cols) + start; col <= end; col++, i++ ) {
-        depth[i] = Math.min(depth[i], distanceToLine(left + col + 0.5, y, from, to));
+        const x = left + col + 0.5, along = Math.min(1, Math.max(0, (((x - x1) * dx) + ((y - y1) * dy)) / (length * length)));
+        const offX = x - x1 - (along * dx), offY = y - y1 - (along * dy), away = (offX * offX) + (offY * offY);
+        if ( away < depth[i] ) { depth[i] = away; nearest[i] = n; }
       }
     }
   }
 
   // Which cells have their middle outside?
   const crossings = [];
-  for ( let row = 0; row < rows; row++ ) {
+  for ( let row = 0, i = 0; row < rows; row++ ) {
     const y = top + row + 0.5;
     crossings.length = 0;
-    for ( const [[x1, y1], [x2, y2]] of edges ) {
+    for ( const { x1, y1, x2, y2 } of edges ) {
       if ( (y1 > y) !== (y2 > y) ) crossings.push(x1 + (((y - y1) * (x2 - x1)) / (y2 - y1)) - left - 0.5);
     }
     crossings.sort((a, b) => a - b).push(cols);
-    for ( let i = 0, col = 0; i < crossings.length; i++ ) {
-      const next = Math.min(cols, Math.max(0, Math.ceil(crossings[i])));
-      for ( ; col < next; col++ ) if ( !(i % 2) ) depth[(row * cols) + col] *= -1;
+    for ( let n = 0, col = 0; n < crossings.length; n++ ) {
+      const next = Math.min(cols, Math.max(0, Math.ceil(crossings[n])));
+      for ( ; col < next; col++, i++ ) depth[i] = (n % 2 ? 1 : -1) * Math.sqrt(depth[i]);
     }
   }
-  return depth;
+  return { depth, nearest };
+}
+
+/**
+ * Note down which way the sheer side near a cell faces, for its light and its colour. A side belongs to the higher one of what
+ * meets there: a raised part, or what lies around a pit. The cells of that near the side get to know it, and those right in
+ * front of it. If there are two, the one that goes up higher counts, or else the nearer one.
+ *
+ * What is noted is an arrow into the thing, across and down, with 128 for 0 and 127 for 1. Along a curve it turns evenly. Its
+ * length tells how deep in the thing the cell is: 0.5 is right at the side, 1 is AROUND.
+ * @param {object} notes
+ * @param {Uint8Array} notes.faces      Four numbers for each cell, of which these are the first two
+ * @param {Float32Array} notes.tops     How high the side goes that a cell has noted
+ * @param {number} notes.blend          BLEND, in cells
+ * @param {number} i                    The cell
+ * @param {ReturnType<typeof edgesOf>[number]} edge    The nearest edge of the part
+ * @param {number} x                    The middle of the cell
+ * @param {number} y
+ * @param {number} depth                How deep inside the part the cell is
+ * @param {number} own                  The height of the part there, and of what lies underneath
+ * @param {number} under
+ */
+function noteSide({ faces, tops, blend }, i, { x1, y1, x2, y2, length, inwards, start, end }, x, y, depth, own, under) {
+  const top = Math.max(own, under), away = Math.abs(depth), way = (own > under) ? 1 : -1, deep = way * (depth || 1) > 0 ? away : -away;
+  if ( (own === under) || (deep <= -BESIDE) ) return;
+  if ( top <= tops[i] ) {
+    const before = Math.abs((Math.hypot(faces[4 * i] - 128, faces[(4 * i) + 1] - 128) / 127) - 0.5) * 2 * AROUND;
+    if ( (top === tops[i]) ? (away >= before) : (depth < before + 0.25) ) return; // A lower one counts where its part covers the other side.
+  }
+  tops[i] = top;
+  const along = Math.min(length, Math.max(0, (((x - x1) * (x2 - x1)) + ((y - y1) * (y2 - y1))) / length));
+  const reach = Math.min(blend, length / 2), [bend, off] = (along < length / 2) ? [start, along] : [end, length - along];
+  const part = Math.min(1, off / reach), across = bend[0] + ((inwards[0] - bend[0]) * part), down = bend[1] + ((inwards[1] - bend[1]) * part);
+  const size = (127 * way * (0.5 + (deep / (2 * AROUND)))) / Math.hypot(across, down);
+  faces[4 * i] = 128 + Math.round(across * size);
+  faces[(4 * i) + 1] = 128 + Math.round(down * size);
+}
+
+/**
+ * How one step of a flight of stairs rises: its back lies on the ground and it goes up evenly to its front, which faces
+ * down the stairs. The step can be curved, and the sides of the flight can be slanted, such as along a wall.
+ * @param {ReturnType<typeof edgesOf>} edges    The edges of the step
+ * @param {ReturnType<typeof edgesOf>} next     Those of the next step, which can lie over the back of this one
+ * @param {number} direction                    Which way the stairs go up: 0 is the top of the map, 90 its right side
+ * @returns {(x: number, y: number) => number}  0 (the back) to 1 (the front) for a spot on the step or beside it
+ */
+function stepRise(edges, next, direction) {
+  // Turn everything so that the stairs go straight up.
+  const angle = (direction * Math.PI) / 180, sin = Math.sin(angle), cos = Math.cos(angle);
+  const turn = (x, y) => [(x * cos) + (y * sin), (x * sin) - (y * cos)];
+  /** How far up the front (1) or the back (-1) of a step is, straight up or down from a spot. */
+  const lineOf = (edges, end) => {
+    // Edges that face much more to the side than others are at the side of the flight.
+    const facing = edges.map(({ inwards: [x, y] }) => end * ((x * sin) - (y * cos))), most = Math.max(...facing);
+    const lines = edges.filter((edge, i) => facing[i] > most / 2).map(({ x1, y1, x2, y2 }) => [turn(x1, y1), turn(x2, y2)].sort((a, b) => a[0] - b[0]));
+    if ( !lines.length ) return () => Infinity;
+    // Sorted by how far to the side they are, because there can be many of them.
+    const from = Math.min(...lines.map(([a]) => a[0])), to = Math.max(...lines.map(([, b]) => b[0]));
+    const beside = Array.from({ length: Math.floor(to - from) + 1 }, (_, i) => {
+      const near = lines.filter(([a, b]) => (a[0] <= from + i + 1) && (b[0] >= from + i));
+      return near.length ? near : lines;
+    });
+    return (side, up) => {
+      let least = Infinity, line = 0;
+      for ( const [[side1, up1], [side2, up2]] of beside[Math.max(0, Math.min(beside.length - 1, Math.floor(side - from)))] ) {
+        const on = Math.max(side1, Math.min(side2, side)), there = up1 + (((on - side1) * (up2 - up1)) / ((side2 - side1) || 1));
+        const away = (100 * Math.abs(side - on)) + Math.abs(up - there);
+        if ( away < least ) { least = away; line = there; }
+      }
+      return line;
+    };
+  };
+  const frontAt = lineOf(edges, 1), backAt = lineOf(edges, -1), nextAt = lineOf(next, 1);
+  return (x, y) => {
+    const [side, up] = turn(x, y), covered = nextAt(side, up);
+    if ( up >= covered ) return 0; // The next step lies there.
+    const front = frontAt(side, up), back = Math.min(backAt(side, up), covered);
+    return Math.max(0, Math.min(1, (back - up) / Math.max(0.001, back - front)));
+  };
 }
 
 /** A raised part that goes further than this from the walls that block sight, in squares, is a floor and not a wall. */
@@ -309,73 +422,157 @@ const WALL_REACH = 1;
 /** The corner of a platform is this far from the part of it that is no wall, and a little: the diagonal of WALL_REACH. */
 const ROUND_CORNER = 1.5 * WALL_REACH;
 
+/** A wall that starts at a platform is thinner than twice this, in squares. */
+const THIN = 0.5 * WALL_REACH;
+
 /** How close to such a wall a raised part has to come to belong to it. */
 const TOUCHES = 0.1;
 
-/** How much further than the wall to look for what is seen and lit beside it. Light stops a little before a wall. */
-const PAST_WALL = 0.2;
+/** A raised part goes on past the middle between two walls by more than this, in squares, if both of them are its sides. */
+const TWO_SIDES = 0.07;
 
-/** How far each cell of a map is from the nearest of these lines, in squares, up to a little over WALL_REACH. */
-function lineDistances(lines, cols, rows, cells) {
-  const reach = WALL_REACH * cells, away = new Float32Array(cols * rows).fill(2 * WALL_REACH);
-  for ( const line of lines ) {
+/** The most walls that can be told apart. Their numbers are kept as half floats, which are exact up to here. */
+const MOST_WALLS = 2048;
+
+/**
+ * How far each cell of a map is from the nearest of these lines, in squares, up to a little over WALL_REACH, and which one that
+ * is. Where two of them meet, the first one counts for the cells that are as near to both.
+ */
+function nearestLines(lines, cols, rows, cells) {
+  const reach = WALL_REACH * cells, away = new Float32Array(cols * rows).fill(2 * WALL_REACH), nearest = new Uint32Array(cols * rows);
+  for ( const [n, line] of lines.entries() ) {
     const [x1, y1, x2, y2] = line.map(value => value * cells);
     const left = Math.max(0, Math.floor(Math.min(x1, x2) - reach)), right = Math.min(cols, Math.ceil(Math.max(x1, x2) + reach));
     const top = Math.max(0, Math.floor(Math.min(y1, y2) - reach)), bottom = Math.min(rows, Math.ceil(Math.max(y1, y2) + reach));
     for ( let y = top; y < bottom; y++ ) {
       for ( let x = left, i = (y * cols) + left; x < right; x++, i++ ) {
-        away[i] = Math.min(away[i], distanceToLine(x + 0.5, y + 0.5, [x1, y1], [x2, y2]) / cells);
+        const distance = distanceToLine(x + 0.5, y + 0.5, [x1, y1], [x2, y2]) / cells;
+        if ( distance < away[i] - 1e-4 ) { away[i] = distance; nearest[i] = n; }
       }
     }
   }
-  return away;
+  return { away, nearest };
 }
 
 /**
- * Which cells of a raised part are a wall, or a pillar with walls around it? What goes further than WALL_REACH from the
- * walls that block sight is not, and neither is what lies around that: the rim and the corners of a platform are floor
- * like the rest of it. A stretch of a long wall that nothing blocks sight along doesn't change the rest of that wall.
- * @param {Float32Array} depth     From depthInside
- * @param {number} w
- * @param {number} h
- * @param {(x: number, y: number) => number} away    How far a cell is from the nearest wall that blocks sight, in squares
- * @param {{cellWidth: number, cellHeight: number}} cell
- * @returns {Float32Array|null}    For each cell of a wall how far around it to look for the floor beside it, in squares, and 0
- *   for the others. Null if there are none. It is the same all across a wall, so that its lit part ends in a straight line.
+ * Which cells of a raised part are a wall, or a pillar with walls around it, and to which of the walls that block sight does
+ * each belong? What goes further than WALL_REACH from those is not a wall, and neither is what lies around that: the rim and
+ * the corners of a platform are floor like the rest of it. But a thin wall that starts at a platform is whole up to there.
+ * @param {{depth: Float32Array, left: number, top: number, w: number, h: number}} part    Its cells, with their depthInside
+ * @param {object} map
+ * @param {Float32Array} map.away             From nearestLines
+ * @param {Uint32Array} map.nearest
+ * @param {[number, number, number, number][]} map.walls    The walls that block sight, in squares
+ * @param {number} map.cols
+ * @param {number} map.cells
+ * @param {number[][]} table    The walls found so far, to which this adds. For each one: across and down of both ends, half of how
+ *   far it is to the walls on the other side of the raised part, or 0 if there are none, and how far to the left that is
+ * @returns {Uint16Array|null}    For each cell the number of its wall in the table, from 1 on, or 0. Null if the part doesn't touch any.
  */
-function wallCells(depth, w, h, away, cell) {
-  const near = new Uint8Array(w * h).fill(1), far = new Float32Array(w * h);
-  let nearest = Infinity, floor = false;
-  for ( let k = 0; k < near.length; k++ ) {
+function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cells }, table) {
+  const on = k => ((top + Math.floor(k / w)) * cols) + left + (k % w);
+  /** The wall nearest to a cell, how far along that is, and how far to the left of it the cell is, in squares. */
+  const beside = k => {
+    const n = nearest[on(k)], [x1, y1, x2, y2] = walls[n], length = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / length, dy = (y2 - y1) / length;
+    const x = ((left + (k % w) + 0.5) / cells) - x1, y = ((top + Math.floor(k / w) + 0.5) / cells) - y1;
+    return { n, along: Math.min(length, Math.max(0, (x * dx) + (y * dy))), off: (x * dy) - (y * dx) };
+  };
+  const own = new Uint8Array(w * h), near = new Uint8Array(w * h).fill(1);
+  let least = Infinity, floor = false;
+  for ( let k = 0; k < own.length; k++ ) {
     if ( depth[k] < 0 ) continue;
-    far[k] = away(k % w, Math.floor(k / w));
-    nearest = Math.min(nearest, far[k]);
-    if ( far[k] > WALL_REACH ) { near[k] = 0; floor = true; }
+    own[k] = 1;
+    const far = away[on(k)];
+    least = Math.min(least, far);
+    if ( far > WALL_REACH ) { near[k] = 0; floor = true; }
   }
-  if ( nearest > TOUCHES ) return null;
-  const size = { ...cell, open: { left: true, top: true, right: true, bottom: true } };
-  const toFloor = floor ? edgeDistance(near, w, h, size) : null;
-  const inside = edgeDistance(Uint8Array.from(depth, d => (d < 0 ? 0 : 1)), w, h, size);
-  let any = false;
-  const reach = new Float32Array(w * h);
-  for ( let k = 0; k < reach.length; k++ ) {
-    if ( toFloor && (toFloor[k] <= ROUND_CORNER) ) continue;
-    reach[k] = Math.min(WALL_REACH, (depth[k] < 0 ? away(k % w, Math.floor(k / w)) : far[k]) + inside[k]) + PAST_WALL;
-    any ||= depth[k] >= 0;
+  if ( least > TOUCHES ) return null;
+  const size = { cellWidth: 1 / cells, cellHeight: 1 / cells, open: { left: true, top: true, right: true, bottom: true } };
+  const inside = edgeDistance(own, w, h, size);
+  if ( floor ) {
+    const toFloor = edgeDistance(near, w, h, size), toThick = edgeDistance(Uint8Array.from(inside, far => (far < THIN) ? 1 : 0), w, h, size);
+    const place = k => { const { n, along } = beside(k); return (n * 1e5) + Math.round(along * cells); }, thick = new Set();
+    let end = [];
+    for ( let k = 0; k < own.length; k++ ) {
+      if ( !own[k] || (toFloor[k] > ROUND_CORNER) ) { if ( own[k] ) end.push(k); continue; }
+      own[k] = 0;
+      if ( toThick[k] <= THIN ) thick.add(place(k));
+    }
+    // A thin wall that starts at the platform goes on from here, which a corner doesn't. Take that back, up to the first place
+    // along it where something is thick, so that it ends straight across.
+    while ( end.length ) {
+      end = end.flatMap(k => [k - 1, k + 1, k - w, k + w]).filter(k => (depth[k] >= 0) && !own[k] && (away[on(k)] <= THIN) && !thick.has(place(k)) && (own[k] = 1));
+    }
   }
-  return any ? reach : null;
+
+  // Does the raised part end to the left and to the right of each of the walls, or at other walls? Then its cells only go up to
+  // the middle, and the floor on that side is past the others.
+  const sides = new Map();
+  for ( let k = 0; k < own.length; k++ ) {
+    if ( !own[k] ) continue;
+    const { n, off } = beside(k), side = (off > 0) ? 0 : 2, far = sides.get(n) ?? [0, 0, 0, 0];
+    far[side] = Math.max(far[side], Math.abs(off));
+    far[side + 1] = Math.max(far[side + 1], Math.abs(off) + inside[k]);
+    sides.set(n, far);
+  }
+  const numbers = new Map();
+  for ( const [n, far] of sides ) {
+    const [one, other] = [0, 2].map(side => (far[side + 1] - far[side] > TWO_SIDES) ? Math.min(2 * WALL_REACH, far[side + 1]) : 0);
+    if ( table.length < MOST_WALLS ) numbers.set(n, table.push([...walls[n], (one + other) / 2, (one - other) / 2]));
+  }
+  // The cells right around it too, because a sheer side is read from both sides of its outline.
+  const next = k => (depth[k] < 0) && (depth[k] > -BESIDE) && [-w - 1, -w, 1 - w, -1, 1, w - 1, w, w + 1].some(step => own[k + step]);
+  return Uint16Array.from(own, (is, k) => (is || next(k)) ? numbers.get(nearest[on(k)]) ?? 0 : 0);
 }
+
+/**
+ * How much what stands on the ground close to a wall that blocks sight goes by the ground right under it, by how far away the
+ * wall is: 0 to a little under 1. Something tall can lean over the wall there, to where it is dark.
+ */
+const standsBy = away => 0.999 * Math.min(1, Math.max(0, 2 * (1 - (away / WALL_REACH))));
 
 /** The height of a cell on a sheet from mapHeights, of which the values start at i. */
 const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
+
+/** Where the sides of areas meet, at most this many areas are told apart between four cells. The shader counts on it too. */
+const LAYERS = 4;
+
+/** How many of those places lie next to each other in the texture with their layers. */
+const PLACES = 256;
+
+/**
+ * What a step stands on right beside its outline. A sheer side is read from both sides of its outline, and there can be a
+ * wall beside the stairs, so that goes by the nearest cells of the step itself.
+ * @param {Float32Array} depth    From depthInside
+ * @param {number} w
+ * @param {number} h
+ * @param {number} x              The cell beside the step
+ * @param {number} y
+ * @param {(x: number, y: number) => number} foot    What a cell of the step stands on
+ * @returns {number|null}         Null if there are none, in a step that is thinner than a cell
+ */
+function footBeside(depth, w, h, x, y, foot) {
+  let sum = 0, count = 0;
+  for ( let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++ ) {
+    for ( let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++ ) {
+      if ( depth[(v * w) + u] >= 0 ) { sum += foot(u, v); count++; }
+    }
+  }
+  return count ? sum / count : null;
+}
 
 /**
  * Work out the height of every spot on a map. A later area lies on top of the earlier ones.
  *
  * A cell of the sheet has four values: the height inside the nearest sheer side, the height outside it, how deep inside it
- * the cell is (below 0 is outside), and for a raised wall how far around the cell to look for the floor beside it, in
- * squares, or 0. That is how the tops of walls get seen and lit along with the floor (sight.mjs). Read between cells like
- * any picture, they put sheer sides exactly at their outline, at any angle, where a single height would make them jagged.
+ * the cell is (below 0 is outside), and how it is seen and lit (sight.mjs). From 1 on that is the number of the wall that a bit
+ * of raised wall belongs to: read it from the cell itself. Between 0 and 1 it is for what else stands close to a wall that
+ * blocks sight and can lean over it: how much it goes by the ground right under it. Read between cells like any picture, the
+ * first three put sheer sides exactly at their outline, at any angle, where a single height would make them jagged.
+ *
+ * Where the sides of two areas are close together, or one ends at another, that isn't enough: a cell knows one side. The
+ * places between four cells where it would go wrong get a description of their own, which has the height and the depth of each
+ * area there. See tellApart, and layersAt() in shader.mjs.
  * @param {object} map
  * @param {number} map.across             The map's size in squares
  * @param {number} map.down
@@ -383,50 +580,57 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * @param {[number, number]} [map.origin] Where the areas' positions are measured from, in squares
  * @param {(cols: number, rows: number) => Float32Array} [map.ground]   The heights underneath the areas, if not all 0
  * @param {[number, number, number, number][]} [map.walls]   The walls that block sight: across and down of both ends, in squares
- * @returns {{sheet: Float32Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean}}
- *   walled: does any raised part belong to a wall that blocks sight?
+ * @param {number} [map.cells]           How finely to divide it, from cellsPerSquare
+ * @returns {{sheet: Float32Array, faces: Uint8Array, layers: {numbers: Float32Array, cols: number, rows: number}, cols: number,
+ *   rows: number, cells: number, low: number, high: number, walled: boolean, wallTable: Float32Array}}
+ *   faces: for each cell which way its sheer side faces (see noteSide), and the number of its place in the layers, or 0.
+ *   walled: does any raised part belong to a wall that blocks sight? wallTable: those walls, four values each for all of them,
+ *   across and down of both ends, and then four more each, of which the first two are described at wallCells
  */
-export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [] }) {
-  const cells = cellsPerSquare(across, down);
+export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [], cells = cellsPerSquare(across, down) }) {
   const cols = Math.ceil(across) * cells, rows = Math.ceil(down) * cells;
   const sheet = new Float32Array(4 * cols * rows), floor = ground?.(cols, rows);
   for ( let i = 0; i < sheet.length; i += 4 ) {
     if ( floor ) sheet[i] = sheet[i + 1] = floor[i / 4];
     sheet[i + 2] = -AROUND;
   }
+  const faces = new Uint8Array(sheet.length), sides = new Uint8Array(cols * rows), laid = [];
+  new Uint32Array(faces.buffer).fill(0x8080); // 128 and 128 for each cell: no arrow, see noteSide.
+  const notes = { faces, tops: new Float32Array(cols * rows).fill(-Infinity), blend: BLEND * cells };
 
-  const away = walls.length ? lineDistances(walls, cols, rows, cells) : null;
-  let walled = false;
+  const blocked = walls.length ? { ...nearestLines(walls, cols, rows, cells), walls, cols, cells } : null, table = [];
   const inCells = part => part.map(ring => ring.map(([x, y]) => [(x + origin[0]) * cells, (y + origin[1]) * cells]));
   for ( const { shape, height, base, slope, direction, climb = 0, parts } of areas ) {
+    // Stairs without a base stand on what was there before them, which each step covers for the ones after it.
+    const covered = ((shape === "stairs") && (base === undefined)) ? new Float32Array(cols * rows).fill(NaN) : null;
     for ( const [n, part] of parts.entries() ) {
-      const rings = inCells(part);
+      const rings = inCells(part), edges = edgesOf(rings);
       const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]);
       const left = Math.max(0, Math.floor(Math.min(...xs)) - AROUND), right = Math.min(cols, Math.ceil(Math.max(...xs)) + AROUND);
       const top = Math.max(0, Math.floor(Math.min(...ys)) - AROUND), bottom = Math.min(rows, Math.ceil(Math.max(...ys)) + AROUND);
       const w = right - left, h = bottom - top;
       if ( (w <= 0) || (h <= 0) ) continue;
 
-      const depth = depthInside(rings, left, top, w, h);
+      const { depth, nearest } = depthInside(edges, left, top, w, h);
       const cell = { cellWidth: 1 / cells, cellHeight: 1 / cells };
       let rise = null;
-      if ( shape !== "level" ) {
-        const solid = Uint8Array.from(depth, d => (d < 0 ? 0 : 1));
-        if ( (shape === "stairs") && parts[n + 1] ) {
-          depthInside(inCells(parts[n + 1]), left, top, w, h).forEach((d, i) => { if ( d >= 0 ) solid[i] = 0; });
-        }
-        const open = { left: !left, top: !top, right: right >= Math.floor(across * cells), bottom: bottom >= Math.floor(down * cells) };
-        rise = (shape === "leaning") ? leaningRise(solid, w, h, { ...cell, direction })
-          : (shape === "stairs") ? stepRise(solid, w, h, direction)
-          : rootedRise(edgeDistance(solid, w, h, { ...cell, open }), { slope });
+      if ( shape === "stairs" ) {
+        const riseAt = stepRise(edges, edgesOf(inCells(parts[n + 1] ?? [])), direction ?? 0);
+        rise = depth.map((deep, k) => (deep > -AROUND) ? riseAt(left + (k % w) + 0.5, top + Math.floor(k / w) + 0.5) : 0);
       }
-      // The heights of a step's back and front, which don't depend on the steps below it.
-      const step = (shape === "stairs") ? { back: (base ?? 0) + ((climb * (n + 1)) / parts.length), rise: height - (base ?? 0) - climb } : null;
+      else if ( shape !== "level" ) {
+        const solid = Uint8Array.from(depth, d => (d < 0 ? 0 : 1));
+        const open = { left: !left, top: !top, right: right >= Math.floor(across * cells), bottom: bottom >= Math.floor(down * cells) };
+        rise = (shape === "leaning") ? leaningRise(solid, w, h, { ...cell, direction }) : rootedRise(edgeDistance(solid, w, h, { ...cell, open }), { slope });
+      }
+      const climbed = (climb * (n + 1)) / parts.length;
+      const foot = (x, y) => { const i = ((top + y) * cols) + left + x; return Number.isNaN(covered[i]) ? heightOf(sheet, 4 * i) : covered[i]; };
 
-      const wall = (away && (shape === "level") && (height > 0)) ? wallCells(depth, w, h, (x, y) => away[((top + y) * cols) + left + x], cell) : null;
-      walled ||= !!wall;
+      const wall = (blocked && (shape === "level") && (height > 0)) ? wallCells({ depth, left, top, w, h }, blocked, table) : null;
 
       const rooted = (shape === "rooted") && (base === undefined);
+      const heights = (rooted || (shape === "level")) ? null : new Float32Array(w * h);
+      laid.push({ left, top, w, h, depth, height, heights, lift: rooted ? rise : null });
       for ( let y = 0, k = 0; y < h; y++ ) {
         for ( let x = 0, i = 4 * (((top + y) * cols) + left); x < w; x++, k++, i += 4 ) {
           const deep = depth[k];
@@ -436,21 +640,29 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
             continue;
           }
           if ( deep <= -AROUND ) continue;
+          // What lies underneath here, and just outside the outline? That can be on the far side of an earlier area's side.
+          const under = heightOf(sheet, i);
+          const from = base ?? (covered && ((deep >= 0) ? foot(x, y) : footBeside(depth, w, h, x, y, foot))) ?? under;
+          const own = from + climbed + ((height - from - climb) * (rise ? rise[k] : 1));
+          if ( covered && (deep >= 0) ) covered[i / 4] = from;
+          if ( heights ) heights[k] = own;
+          if ( deep < AROUND ) {
+            sides[i / 4] = Math.min(2, sides[i / 4] + 1);
+            noteSide(notes, i / 4, edges[nearest[k]], left + x + 0.5, top + y + 0.5, deep, own, under);
+          }
           const beside = Math.abs(deep) < BESIDE;
           if ( (deep < 0) && !beside && (Math.abs(sheet[i + 2]) < BESIDE) ) continue; // Another side is nearer.
-          // What lies underneath here, and just outside the outline? That can be on the far side of an earlier area's side.
-          const under = heightOf(sheet, i), from = base ?? under;
-          const own = step ? step.back + (step.rise * rise[k]) : from + ((height - from) * (rise ? rise[k] : 1));
           const shared = (deep >= 0) && (Math.abs(sheet[i + 2]) < deep + 0.5);
           const outside = shared ? sheet[i + (sheet[i + 2] < 0 ? 0 : 1)] : under;
           sheet[i] = (beside || (deep >= 0)) ? own : under;
           sheet[i + 1] = (beside || (deep < 0)) ? outside : own;
           sheet[i + 2] = deep;
-          if ( beside || (deep >= 0) ) sheet[i + 3] = wall?.[k] ?? 0;
+          if ( beside || (deep >= 0) ) sheet[i + 3] = wall ? wall[k] : (blocked && (height > 0)) ? standsBy(blocked.away[i / 4]) : 0;
         }
       }
     }
   }
+  const layers = tellApart({ sheet, faces, cols, rows, sides, laid, floor });
 
   let low = 0, high = 0;
   for ( let i = 0; i < sheet.length; i += 4 ) {
@@ -458,7 +670,133 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( height < low ) low = height;
     else if ( height > high ) high = height;
   }
-  return { sheet, cols, rows, cells, low, high, walled };
+  const ends = table.flatMap(row => row.slice(0, 4)), sizes = table.flatMap(row => [...row.slice(4), 0, 0]);
+  const wallTable = Float32Array.from([...ends, ...sizes]);
+  return { sheet, faces, layers, cols, rows, cells, low, high, walled: table.length > 0, wallTable };
+}
+
+/**
+ * Find the places between four cells where the sheet is wrong, because a cell knows only one side, and describe the areas that
+ * meet there one by one, from the top one down. The number of the place goes into the faces of its first cell.
+ * @param {object} field
+ * @param {Uint8Array} field.sides    How many parts have their outline near each cell: 0, 1, or 2 for more
+ * @param {object[]} field.laid       Each part of the areas in the order they lie on each other: where its cells are, how
+ *   deep inside it they are, and its height there. Or the lift it gives to what lies underneath.
+ * @returns {{numbers: Float32Array, cols: number, rows: number}}    Height and depth for each of four cells and each layer
+ */
+function tellApart({ sheet, faces, cols, rows, sides, laid, floor }) {
+  const places = [], most = laid.length + 1;
+  const heights = new Float32Array(4 * most), depths = new Float32Array(4 * most), used = new Uint8Array(most);
+  const between = (values, i, u, v) => (((values[i] * (1 - u)) + (values[i + 1] * u)) * (1 - v)) + (((values[i + 2] * (1 - u)) + (values[i + 3] * u)) * v);
+  const own = [0, 1, 2].map(() => new Float32Array(4));
+  for ( let y = 0; y < rows - 1; y++ ) {
+    if ( !sides.subarray(y * cols, (y + 2) * cols).includes(2) ) continue;
+    const near = laid.filter(({ top, h }) => (y >= top - 1) && (y < top + h));
+    for ( let x = 0, i = y * cols; x < cols - 1; x++, i++ ) {
+      if ( Math.max(sides[i], sides[i + 1], sides[i + cols], sides[i + cols + 1]) < 2 ) continue;
+      const four = [i, i + 1, i + cols, i + cols + 1];
+
+      // The areas here, from the bottom up.
+      let count = 1;
+      for ( let c = 0; c < 4; c++ ) { heights[c] = floor ? floor[four[c]] : 0; depths[c] = AROUND; }
+      for ( const part of near ) {
+        const at = x - part.left, down = y - part.top;
+        if ( (at < -1) || (at >= part.w) ) continue;
+        let least = AROUND, deepest = -AROUND;
+        for ( let c = 0; c < 4; c++ ) {
+          const col = at + (c & 1), row = down + (c >> 1), k = (row * part.w) + col;
+          const inside = (col >= 0) && (row >= 0) && (col < part.w) && (row < part.h), depth = inside ? part.depth[k] : -AROUND;
+          depths[(4 * count) + c] = depth;
+          heights[(4 * count) + c] = inside && part.heights ? part.heights[k] : part.height;
+          least = Math.min(least, depth);
+          deepest = Math.max(deepest, depth);
+          if ( part.lift && (depth >= 0) ) for ( let j = c; j < 4 * count; j += 4 ) heights[j] += (part.height - heights[j]) * part.lift[k];
+        }
+        if ( part.lift || (deepest <= 0) ) continue;
+        // Nothing shows from under one that covers all four.
+        if ( least >= 0 ) {
+          for ( let c = 0; c < 4; c++ ) { heights[c] = heights[(4 * count) + c]; depths[c] = AROUND; }
+          count = 1;
+        }
+        else count++;
+      }
+
+      // Is what the sheet says right? Look at 16 spots, and at the cells themselves: an outline can cut off just a corner.
+      for ( let c = 0; c < 4; c++ ) for ( let j = 0; j < 3; j++ ) own[j][c] = sheet[(4 * four[c]) + j];
+      let wrong = false;
+      used.fill(0, 0, count);
+      for ( let spot = 0; spot < 20; spot++ ) {
+        const u = (spot < 16) ? (0.5 + (spot % 4)) / 4 : spot & 1, v = (spot < 16) ? (0.5 + (spot >> 2)) / 4 : (spot >> 1) & 1;
+        let n = count - 1;
+        while ( n && (between(depths, 4 * n, u, v) < 0) ) n--;
+        used[n] = 1;
+        const is = between(own[between(own[2], 0, u, v) < 0 ? 1 : 0], 0, u, v), should = between(heights, 4 * n, u, v);
+        wrong ||= Math.abs(is - should) > 0.02 * (Math.abs(is) + Math.abs(should));
+      }
+      if ( !wrong || (places.length >= 65535) ) continue;
+
+      const place = new Float32Array(8 * LAYERS).fill(-AROUND);
+      const show = Array.from({ length: count }, (_, n) => count - 1 - n).filter(n => used[n]);
+      if ( show.length > LAYERS ) show.splice(LAYERS - 1, show.length - LAYERS);
+      for ( const [layer, n] of show.entries() ) {
+        for ( let c = 0; c < 4; c++ ) {
+          place[(8 * layer) + (2 * c)] = heights[(4 * n) + c];
+          place[(8 * layer) + (2 * c) + 1] = (layer === show.length - 1) ? AROUND : depths[(4 * n) + c];
+        }
+      }
+      places.push(place);
+      faces[(4 * i) + 2] = places.length & 255;
+      faces[(4 * i) + 3] = places.length >> 8;
+    }
+  }
+
+  // In the texture a layer is 2 by 2 numbers, and the layers of a place are below each other.
+  const across = 2 * PLACES, tall = 2 * LAYERS * Math.max(1, Math.ceil(places.length / PLACES)), numbers = new Float32Array(2 * across * tall);
+  for ( const [n, place] of places.entries() ) {
+    const start = 2 * ((2 * LAYERS * Math.floor(n / PLACES) * across) + (2 * (n % PLACES)));
+    for ( let j = 0; j < 2 * LAYERS; j++ ) numbers.set(place.subarray(4 * j, 4 * (j + 1)), start + (2 * j * across));
+  }
+  return { numbers, cols: across, rows: tall };
+}
+
+/** Where to look for the walls beside a door, in squares: past its ends and a little before them, and to both sides of it. */
+const DOORPOST = Object.freeze({ past: 0.5, before: 0.25, aside: 0.25, step: 0.05 });
+
+/**
+ * What a door stands on, and how high the walls are that it stands between.
+ *
+ * Only raised walls count, and not a platform or stairs next to the door. A door is no higher than what it hangs in, so of the
+ * walls at its two ends the lower one counts, and without a raised wall at both ends it has none.
+ * @param {ReturnType<typeof mapHeights>} field
+ * @param {[number, number, number, number]} door    Across and down of both its ends, in squares from the map's top left corner
+ * @returns {{floor: number, wall: number}}          The height of the floor, and that of the walls or 0
+ */
+export function besideDoor({ sheet, cols, rows, cells }, [x1, y1, x2, y2]) {
+  const length = Math.hypot(x2 - x1, y2 - y1), along = [(x2 - x1) / length, (y2 - y1) / length];
+  /** What is this far along the door from its first end, and this far to the side? */
+  const at = (far, aside) => {
+    const col = Math.floor((x1 + (far * along[0]) - (aside * along[1])) * cells);
+    const row = Math.floor((y1 + (far * along[1]) + (aside * along[0])) * cells);
+    if ( !((col >= 0) && (row >= 0) && (col < cols) && (row < rows)) ) return { height: 0, isWall: false };
+    const i = 4 * ((row * cols) + col);
+    return { height: heightOf(sheet, i), isWall: sheet[i + 3] >= 1 };
+  };
+  const wallAt = (end, way) => {
+    const { past, before, aside, step } = DOORPOST;
+    let most = 0;
+    for ( let far = -before; far <= past; far += step ) {
+      for ( let off = -aside; off <= aside; off += step ) {
+        const { height, isWall } = at(end + (way * far), off);
+        if ( isWall ) most = Math.max(most, height);
+      }
+    }
+    return most;
+  };
+  // Most of the doorway decides, so that a post in the middle doesn't count.
+  const floorAt = aside => [0.3, 0.4, 0.5, 0.6, 0.7].map(part => at(part * length, aside).height).sort((a, b) => a - b)[2];
+  // On the edge of a platform or a pit it stands on the ground beside that.
+  const [one, other] = [floorAt(-0.05), floorAt(0.05)];
+  return { floor: (Math.abs(one) < Math.abs(other)) ? one : other, wall: Math.min(wallAt(0, -1), wallAt(length, 1)) };
 }
 
 /**
@@ -525,12 +863,132 @@ export function liesNearHeights({ cols, rows, range }, [x, y, ax, ay, bx, by]) {
   return false;
 }
 
+/**
+ * Which walls are close to something raised? The others make no difference to the sheet of heights, so a change to them is no
+ * reason to work it out again.
+ * @param {[number, number, number, number][]} walls    Across and down of both ends, in squares from the map's corner
+ * @param {ReturnType<import("./plan.mjs").readArea>[]} areas
+ * @param {[number, number]} origin                     Where the areas' positions are measured from
+ */
+export function wallsBeside(walls, areas, origin) {
+  const parts = areas.filter(({ height }) => height > 0).flatMap(area => area.parts);
+  const isBeside = (x, y) => parts.some(rings => (rings.filter(ring => inRing(ring, x, y)).length === 1)
+    || rings.some(ring => ring.some((from, i) => distanceToLine(x, y, from, ring[(i + 1) % ring.length]) < 2 * WALL_REACH)));
+  return walls.filter(([x1, y1, x2, y2]) => {
+    // Spots at most a square apart don't miss anything within WALL_REACH.
+    const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1)) || 1;
+    return Array.from({ length: steps + 1 }, (_, i) => i / steps)
+      .some(t => isBeside(x1 + ((x2 - x1) * t) - origin[0], y1 + ((y2 - y1) * t) - origin[1]));
+  });
+}
+
+/* -------------------------------------------- */
+/*  A block                                     */
+/* -------------------------------------------- */
+
+/** The outline of a picture leaves out points that are less than this from a straight line, in pixels. */
+const STRAIGHT = 0.2;
+
+/** Leave out the points of a line that are hardly to the side of it (Douglas and Peucker). */
+function straighten(points) {
+  const [from, to] = [points[0], points.at(-1)];
+  let most = STRAIGHT, at = 0;
+  for ( const [i, [x, y]] of points.entries() ) {
+    const off = distanceToLine(x, y, from, to);
+    if ( off > most ) { most = off; at = i; }
+  }
+  return at ? [...straighten(points.slice(0, at + 1)).slice(0, -1), ...straighten(points.slice(at))] : [from, to];
+}
+
+/**
+ * The outline of what is in a picture: where it is half see-through, to a small part of a pixel.
+ * @param {ArrayLike<number>} alpha    How solid each pixel is, row by row, from 0 to 255
+ * @param {number} width
+ * @param {number} height
+ * @returns {[number, number][][][]}   Its parts, in pixels: each an outer ring together with the holes in it
+ */
+export function traceOutline(alpha, width, height) {
+  const solid = (x, y) => (((x >= 0) && (y >= 0) && (x < width) && (y < height)) ? alpha[(y * width) + x] : 0) - 127.5;
+  const next = new Map(), points = new Map();
+  for ( let y = -1; y < height; y++ ) {
+    for ( let x = -1; x < width; x++ ) {
+      // Go round the middles of four pixels. The outline runs from where that goes out of the picture to where it goes back in.
+      const four = [solid(x, y), solid(x + 1, y), solid(x + 1, y + 1), solid(x, y + 1)];
+      if ( four.every(value => value < 0) || four.every(value => value >= 0) ) continue;
+      for ( let i = 0, out = null; i < 8; i++ ) {
+        const from = four[i % 4], to = four[(i + 1) % 4];
+        if ( (from < 0) === (to < 0) ) continue;
+        const [ax, ay, bx, by] = [[x, y, x + 1, y], [x + 1, y, x + 1, y + 1], [x + 1, y + 1, x, y + 1], [x, y + 1, x, y]][i % 4];
+        const key = `${Math.min(ax, bx)},${Math.min(ay, by)},${ay === by}`, part = from / (from - to);
+        points.set(key, [ax + 0.5 + (part * (bx - ax)), ay + 0.5 + (part * (by - ay))]);
+        if ( to < 0 ) out = key;
+        else if ( out ) next.set(out, key);
+      }
+    }
+  }
+  const rings = [];
+  for ( const start of next.keys() ) {
+    const ring = [points.get(start)];
+    for ( let key = start, to; (to = next.get(key)); key = to ) {
+      ring.push(points.get(to));
+      next.delete(key);
+    }
+    const line = straighten(ring);
+    let area = 0;
+    for ( let i = 1; i < line.length; i++ ) area += ((line[i - 1][0] * line[i][1]) - (line[i][0] * line[i - 1][1])) / 2;
+    if ( Math.abs(area) > 1 ) rings.push({ ring: line.slice(1), area }); // Smaller ones are only specks.
+  }
+
+  // Holes run the other way round. Rings never cross, so from the largest to the smallest a hole is in the last one around it.
+  const parts = [];
+  for ( const { ring, area } of rings.sort((a, b) => Math.abs(b.area) - Math.abs(a.area)) ) {
+    if ( area > 0 ) parts.push([ring]);
+    else parts.findLast(([outer]) => inRing(outer, ...ring[0]))?.push(ring);
+  }
+  return parts;
+}
+
+/**
+ * The heights of a block: a small map with one area on it, which is 1 high and has the outline of what is in a picture.
+ * @param {ArrayLike<number>} alpha    How solid each pixel of the picture is, row by row, from 0 to 255
+ * @param {number} width
+ * @param {number} height
+ * @param {{across: number, down: number}} size    The tile's size in squares, which can stretch its picture
+ * @returns {ReturnType<typeof mapHeights> & {place: number[]}}    With where the picture is on the sheet, for Piece.sheet
+ */
+export function blockHeights(alpha, width, height, { across, down }) {
+  // There is a little room around it, or its sides would be cut off where it goes up to the edge of the picture.
+  const cells = cellsPerSquare(across + 1, down + 1, MOST_BLOCK_CELLS, FINEST_BLOCK), room = (2 * AROUND) / cells;
+  const inSquares = ring => ring.map(([x, y]) => [room + ((x * across) / width), room + ((y * down) / height)]);
+  const parts = traceOutline(alpha, width, height).map(part => part.map(inSquares));
+  const map = mapHeights({ across: across + (2 * room), down: down + (2 * room), cells, areas: [{ shape: "level", height: 1, parts }] });
+  const [left, top, right, bottom] = [room, room, room + across, room + down];
+  return { ...map, place: placeOnSheet(map, [left, top, right, top, right, bottom, left, bottom]) };
+}
+
+/* -------------------------------------------- */
+
 /** The heights in a picture, from black to white. */
 export function greyHeights(pixels, black, white) {
   return Float32Array.from({ length: pixels.length / 4 }, (_, i) => {
     const bright = ((0.2126 * pixels[4 * i]) + (0.7152 * pixels[(4 * i) + 1]) + (0.0722 * pixels[(4 * i) + 2])) / 255;
     return black + ((white - black) * bright);
   });
+}
+
+/**
+ * The sheet of heights for the graphics card. There the fourth value of the cells around a place with layers is below 0, so that
+ * whoever reads the sheet knows where to look for those: minus what it was, or minus 1/1024 if it was 0.
+ * @param {ReturnType<typeof mapHeights>} field
+ * @returns {Uint16Array}    As from toHalfFloats
+ */
+export function sheetForCard({ sheet, faces, cols }) {
+  const halves = toHalfFloats(sheet);
+  for ( let i = 0; i < faces.length; i += 4 ) {
+    if ( !faces[i + 2] && !faces[i + 3] ) continue;
+    for ( const at of [i, i + 4, i + (4 * cols), i + (4 * cols) + 4] ) halves[at + 3] = 0x8000 | Math.max(0x1400, halves[at + 3]);
+  }
+  return halves;
 }
 
 /** Pack numbers into half floats, the smallest kind that every graphics card can blend between. */

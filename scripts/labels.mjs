@@ -2,9 +2,10 @@
  * A view for checking a map's heights against its picture: everything is drawn flat, and each raised or lowered area
  * and each standing tile gets an outline with its name and height.
  */
-import { labelSpot } from "./heights.mjs";
+import { areaLabels } from "./heights.mjs";
 import { MOD, fileName, liesOnFloor, readTile, tileBox } from "./plan.mjs";
 import { sceneSettings, setFlat } from "./pieces.mjs";
+import { cornersOf } from "./view.mjs";
 
 const RAISED = 0xff9d2e, LOWERED = 0x3aa0ff;
 
@@ -31,19 +32,17 @@ export function drawLabels() {
   const { sceneX, sceneY, size } = canvas.dimensions;
   const { areas, origin, backdrop } = sceneSettings();
   const inScene = ([x, y]) => new PIXI.Point(sceneX + ((x + origin[0]) * size), sceneY + ((y + origin[1]) * size));
-  for ( const [i, { name, height, parts }] of areas.entries() ) {
-    const above = areas.slice(i + 1).flatMap(area => area.parts);
-    for ( const part of parts ) {
-      outline(part.map(ring => ring.map(inScene)), height, 0.2);
-      text(name, height, inScene(labelSpot(part, above)));
-    }
+  for ( const { shape, height, parts } of areas ) {
+    // Steps can go on under each other, and their colours would add up until they hide the picture.
+    for ( const part of parts ) outline(part.map(ring => ring.map(inScene)), height, (shape === "stairs") ? 0 : 0.2);
   }
+  for ( const { name, height, spot } of areaLabels(areas) ) text(name, height, inScene(spot));
   for ( const { document: tile } of canvas.tiles.placeables ) {
     const settings = readTile(tile.flags[MOD], !liesOnFloor(tile, canvas.scene));
     if ( !settings || (settings.shape === "auto") ) continue;
-    const { x, y, width, height } = tileBox(tile);
-    outline([[[0, 0], [width, 0], [width, height], [0, height]].map(([dx, dy]) => new PIXI.Point(x + dx, y + dy))], settings.height, 0);
-    text(fileName(tile.texture.src), settings.height, new PIXI.Point(x + (width / 2), y));
+    const { x, y, width, height } = tileBox(tile), corners = cornersOf([x, y, width, height], tile.rotation);
+    outline([[0, 2, 4, 6].map(i => new PIXI.Point(corners[i], corners[i + 1]))], settings.height, 0);
+    text(fileName(tile.texture.src), settings.height, new PIXI.Point((corners[0] + corners[2]) / 2, (corners[1] + corners[3]) / 2));
   }
   if ( backdrop ) text(game.i18n.localize("GSPX.Backdrop.Label"), backdrop, new PIXI.Point(sceneX + (size * 2), sceneY + size));
 }

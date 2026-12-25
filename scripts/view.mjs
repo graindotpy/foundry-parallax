@@ -18,10 +18,17 @@ export const LEAN = 0.1;
 export const DEEPEST = -0.9;
 
 /**
- * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. This is about
- * half the width of a drawn line.
+ * A sheer side takes its colour from the picture between one and seven times this far behind it, in squares. The floor less
+ * than one and a half times this far from its foot is that of a little further out. This is about half the width of a drawn
+ * line.
  */
 const BEHIND = 0.02;
+
+/**
+ * The map hides what is lower and further out than a part of it, if that part is this much higher, in squares. So what only
+ * touches it stays in view, such as a chain across pillars of its own height.
+ */
+const MARGIN = 0.2;
 
 /** Below this lean a sunken spot can be seen further away than nearbyHeights allows for. */
 const SKIP_DOWN_TO = -1 / 3;
@@ -78,6 +85,20 @@ export function fromPicture(corners, u, v) {
 }
 
 /**
+ * The corners of a tile, as for toPicture.
+ * @param {[number, number, number, number]} box    Its left, its top and its size, before it is turned
+ * @param {number} [rotation]                       How far it is turned around its middle, in degrees
+ * @returns {number[]}
+ */
+export function cornersOf([x, y, width, height], rotation = 0) {
+  const turn = (rotation * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([h, v]) => {
+    const dx = (h * width) / 2, dy = (v * height) / 2;
+    return [x + (width / 2) + (dx * cos) - (dy * sin), y + (height / 2) + (dx * sin) + (dy * cos)];
+  });
+}
+
+/**
  * The part of the ground that a leaning picture can cover, in the picture's own coordinates.
  * @param {[number, number]} centre   The middle of the screen, inside the picture
  * @param {number} low                The lean of the picture's lowest part
@@ -106,7 +127,11 @@ export function coveredArea([cx, cy], low, high) {
  * @property {number} foot          Nothing lower than this shows outside the picture's outline
  * @property {[number, number]} sides   For a sheet with sheer sides: how many cells lie along the picture's top, and in BEHIND
  * @property {boolean} endless      Does the picture go on past its edges? Then it is only drawn within them.
+ * @property {number} [margin]      For the map around a picture: how much higher it has to be to hide that
  */
+
+/** What a Piece says about its place in a sheet with sheer sides. */
+const onSheet = ({ cols, rows, cells }, sheet) => ({ sheet, sides: [Math.hypot(sheet[2] * cols, sheet[3] * rows), BEHIND * cells] });
 
 /**
  * Describe a picture that follows the heights of the map.
@@ -114,22 +139,34 @@ export function coveredArea([cx, cy], low, high) {
  * @param {number[]} sheet                                                                  From placeOnSheet
  * @returns {Piece}
  */
-export const followingPiece = ({ low, high, cols, rows, cells }, sheet) => ({
-  follows: true, sheet, base: 0, height: 1, low, high, foot: low, endless: false,
-  sides: [Math.hypot(sheet[2] * cols, sheet[3] * rows), BEHIND * cells]
+export const followingPiece = (field, sheet) => ({
+  follows: true, base: 0, height: 1, low: field.low, high: field.high, foot: field.low, endless: false, ...onSheet(field, sheet)
 });
+
+/**
+ * Describe the map around a picture with heights of its own, for what is higher there and hides it.
+ * @param {object} field        As for followingPiece
+ * @param {number[]} sheet      Where that picture is on it, from placeOnSheet
+ * @param {number} distance     How much a square is, in the scene's units
+ * @returns {Piece}
+ */
+export const groundPiece = (field, sheet, distance) => ({ ...followingPiece(field, sheet), margin: MARGIN * distance });
 
 /**
  * Describe a picture with heights of its own.
  * @param {object} settings
- * @param {string} settings.shape    level, rooted, leaning, or backdrop: level, and going on past its edges
+ * @param {string} settings.shape    level, rooted, leaning, block, or backdrop: level, and going on past its edges
  * @param {number} settings.height
  * @param {number} [settings.base]   The height of the ground that it stands on
+ * @param {ReturnType<import("./heights.mjs").blockHeights>} [block]    For a block: its sheet
  * @returns {Piece}
  */
-export function standingPiece({ shape, height, base = 0 }) {
-  const piece = { follows: false, sheet: [0, 0, 1, 0, 0, 1], base, height, sides: [0, 0], endless: shape === "backdrop" };
-  if ( ["level", "backdrop"].includes(shape) ) return { ...piece, low: height, high: height, foot: height };
+export function standingPiece({ shape, height, base = 0 }, block) {
+  const place = block ? onSheet(block, block.place) : { sheet: [0, 0, 1, 0, 0, 1], sides: [0, 0] };
+  const piece = { follows: false, base, height, endless: shape === "backdrop", ...place };
+  // A block that is lower than what it stands on has no sides to show.
+  const level = ["level", "backdrop"].includes(shape) || ((shape === "block") && (height <= base));
+  if ( level ) return { ...piece, low: height, high: height, foot: height };
   return { ...piece, low: Math.min(base, height), high: Math.max(base, height), foot: base };
 }
 
@@ -139,22 +176,29 @@ export function standingPiece({ shape, height, base = 0 }) {
  * @param {ArrayLike<number>} corners   The picture's corners on the screen, as for toPicture
  * @param {View} view
  * @param {[number, number, number, number]} [clip]   The part of the screen it may be drawn on: left, top, right, bottom
+ * @param {Piece|null} [ground]         The map around it, from groundPiece, if that can hide it
  */
-export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6]) {
-  const perUnit = leanPerUnit(view);
-  const [low, high, foot] = [piece.low, piece.high, piece.foot].map(height => Math.max(DEEPEST, height * perUnit));
+export function shaderValues(piece, corners, view, clip = [-1e6, -1e6, 1e6, 1e6], ground = null) {
+  const perUnit = leanPerUnit(view), leanOf = height => Math.max(DEEPEST, height * perUnit);
   const centre = toPicture(corners, view.x, view.y);
-  const [left, top, right, bottom] = piece.endless ? [0, 0, 1, 1] : coveredArea(centre, foot, high);
+  const [left, top, right, bottom] = piece.endless ? [0, 0, 1, 1] : coveredArea(centre, leanOf(piece.foot), leanOf(piece.high));
+  const [ax, ay, bx, by] = [2, 3, 6, 7].map(i => corners[i] - corners[i % 2]);
+  const across = Math.max(1, Math.hypot(ax, ay)), down = Math.max(1, Math.hypot(bx, by));
+  const sheetValues = (name, { follows, sheet, base, height, low, high, sides }) => ({
+    [`${name}Sheet`]: sheet,
+    [`${name}Scale`]: [perUnit * base, perUnit * (height - base)],
+    [`${name}Range`]: [leanOf(low), leanOf(high)],
+    [`${name}Sides`]: [sides[0] / across, sides[1]],
+    [`${name}Skip`]: follows && (leanOf(low) >= SKIP_DOWN_TO)
+  });
   return {
-    reliefSheet: piece.sheet,
+    ...sheetValues("relief", piece),
     reliefQuad: [[left, top], [right, top], [right, bottom], [left, bottom]].flatMap(([u, v]) => [...fromPicture(corners, u, v), u, v]),
-    reliefScale: [perUnit * piece.base, perUnit * (piece.height - piece.base)],
-    reliefRange: [low, high],
     reliefCentre: [view.x, view.y, ...centre],
     reliefClip: clip,
-    reliefSides: [piece.sides[0] / Math.max(1, Math.hypot(corners[2] - corners[0], corners[3] - corners[1])), piece.sides[1]],
-    reliefSkip: piece.follows && (low >= SKIP_DOWN_TO),
-    reliefEndless: piece.endless
+    reliefSun: (piece.follows ? [1, 1] : [(ax + ay) / across, (bx + by) / down]).map(value => value * Math.SQRT1_2),
+    reliefEndless: piece.endless,
+    ...(ground ? { ...sheetValues("ground", ground), groundMargin: perUnit * ground.margin } : { groundRange: [-1, -1] }) // Lower than anything.
   };
 }
 

@@ -2,10 +2,12 @@
  * The script of the preview page. tools/preview.mjs puts it in the page along with the module's own scripts, the plan
  * and the pictures.
  */
-import { greyHeights, labelSpot, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, tileRise, toHalfFloats } from "../../scripts/heights.mjs";
+import {
+  areaLabels, blockHeights, greyHeights, liesNearHeights, mapHeights, nearbyHeights, placeOnSheet, sheetForCard, tileRise, toHalfFloats
+} from "../../scripts/heights.mjs";
 import { fileName, readScene, readTile } from "../../scripts/plan.mjs";
-import { FRAGMENT, VERTEX } from "../../scripts/shader.mjs";
-import { LEAN, followingPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
+import { FRAGMENT, PAINT_FRAGMENTS, PAINT_VERTEX, VERTEX } from "../../scripts/shader.mjs";
+import { LEAN, cornersOf, followingPiece, groundPiece, liesOnMap, openSides, shaderValues, standingPiece } from "../../scripts/view.mjs";
 
 /** Heights worked out from a tile's outline have at most this many cells along its longer side. */
 const TILE_CELLS = 512;
@@ -20,13 +22,16 @@ const gl = map.getContext("webgl2", { alpha: false });
 
 /** What is on screen: the spot in the middle and how many squares there are from side to side. */
 const view = { x: ACROSS / 2, y: DOWN / 2, across: Math.min(ACROSS, 24) };
+
+/** For a close-up: the view that it is a part of, so that everything leans as it does there. */
+let within = null;
 let show = "parallax", strength = 1, touched = false, changed = true;
 
 /* -------------------------------------------- */
 /*  Pictures and heights                        */
 /* -------------------------------------------- */
 
-function makeProgram() {
+function makeProgram(vertex, fragment) {
   const program = gl.createProgram();
   const add = (type, source) => {
     const shader = gl.createShader(type);
@@ -35,23 +40,26 @@ function makeProgram() {
     if ( !gl.getShaderParameter(shader, gl.COMPILE_STATUS) ) throw new Error(gl.getShaderInfoLog(shader));
     gl.attachShader(program, shader);
   };
-  add(gl.VERTEX_SHADER, `${VERTEX}
+  add(gl.VERTEX_SHADER, vertex);
+  add(gl.FRAGMENT_SHADER, fragment);
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  return program;
+}
+
+/** What the pictures are drawn with. */
+const PICTURE_SHADERS = [`${VERTEX}
     uniform vec2 size;
     out vec2 vUvs;
     void main() {
       vec2 at;
       _main(at, vUvs);
       gl_Position = vec4(((at / size) * vec2(2.0, -2.0)) + vec2(-1.0, 1.0), 0.0, 1.0);
-    }`);
-  add(gl.FRAGMENT_SHADER, `in vec2 vUvs;
+    }`, `in vec2 vUvs;
     uniform sampler2D sampler;
     ${FRAGMENT}
     out vec4 colour;
-    void main() { colour = relief(); }`);
-  gl.linkProgram(program);
-  gl.useProgram(program);
-  return program;
-}
+    void main() { colour = relief(); }`];
 
 function makeTexture(filter, fill) {
   const texture = gl.createTexture();
@@ -67,7 +75,12 @@ function makeTexture(filter, fill) {
 const numbersTexture = (numbers, cols, rows, inside, format, filter) => makeTexture(filter, () => {
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.texImage2D(gl.TEXTURE_2D, 0, inside, cols, rows, 0, format, gl.HALF_FLOAT, toHalfFloats(numbers));
+  gl.texImage2D(gl.TEXTURE_2D, 0, inside, cols, rows, 0, format, gl.HALF_FLOAT, (numbers instanceof Uint16Array) ? numbers : toHalfFloats(numbers));
+});
+
+const colourTexture = (colours, cols, rows) => makeTexture(gl.LINEAR, () => {
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, colours);
 });
 
 const pictureTexture = image => makeTexture(gl.LINEAR, () => {
@@ -76,6 +89,34 @@ const pictureTexture = image => makeTexture(gl.LINEAR, () => {
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 });
+
+/** Fill in a program's values, and the textures that it reads. */
+function fill(program, values, textures) {
+  for ( const [name, value] of Object.entries(values) ) gl[`uniform${KINDS[name]}`](gl.getUniformLocation(program, name), value);
+  for ( const [i, [name, texture]] of Object.entries(textures).entries() ) {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.uniform1i(gl.getUniformLocation(program, name), i);
+  }
+}
+
+/** Work out the colours of a picture's sheer sides. */
+function paintSides({ piece, texture, maps }, { cols, rows }) {
+  const [across, down] = [0, 1].map(i => Math.ceil(Math.hypot(piece.sheet[2 + (2 * i)] * cols, piece.sheet[3 + (2 * i)] * rows)));
+  const frame = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+  gl.viewport(0, 0, across, down);
+  for ( const fragment of PAINT_FRAGMENTS ) {
+    const program = makeProgram(PAINT_VERTEX, fragment);
+    const paint = makeTexture(gl.LINEAR, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, across, down));
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, paint, 0);
+    fill(program, { reliefArt: [0, 0, 1, 0, 0, 1], reliefSheet: piece.sheet, reliefSides: piece.sides }, { sampler: texture, ...maps });
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    texture = paint;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return texture;
+}
 
 /** Draw a picture at another size. */
 function resize(image, cols, rows) {
@@ -98,42 +139,50 @@ function findPictures() {
   }));
 }
 
-/** The corners of a tile, in squares: top left, top right, bottom right, bottom left. */
-function cornersOf([x, y, width, height], rotation = 0) {
-  const turn = (rotation * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
-  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([h, v]) => {
-    const dx = (h * width) / 2, dy = (v * height) / 2;
-    return [x + (width / 2) + (dx * cos) - (dy * sin), y + (height / 2) + (dx * sin) + (dy * cos)];
-  });
-}
-
 /** Get everything ready to draw, from the bottom up. */
 function makeLayers() {
   const images = findPictures();
-  const white = numbersTexture([1], 1, 1, gl.R16F, gl.RED, gl.NEAREST);
+  const white = numbersTexture([1], 1, 1, gl.R16F, gl.RED, gl.NEAREST), none = colourTexture(new Uint8Array([128, 128, 0, 0]), 1, 1);
 
   // The heights of the map.
   const grey = images[fileName(settings.picture)];
   const ground = grey && ((cols, rows) => greyHeights(readPixels(grey, cols, rows), settings.black, settings.white));
   const field = mapHeights({ across: ACROSS, down: DOWN, areas: settings.areas, origin: settings.origin, ground });
   const near = nearbyHeights(field, (2 * LEAN) / plan.square);
-  const heights = numbersTexture(field.sheet, field.cols, field.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR);
-  const nearby = numbersTexture(near.range, near.cols, near.rows, gl.RG16F, gl.RG, gl.NEAREST);
+  const onCard = map => ({
+    reliefHeights: numbersTexture(sheetForCard(map), map.cols, map.rows, gl.RGBA16F, gl.RGBA, gl.LINEAR),
+    reliefFaces: colourTexture(map.faces, map.cols, map.rows),
+    reliefLayers: numbersTexture(map.layers.numbers, map.layers.cols, map.layers.rows, gl.RG16F, gl.RG, gl.LINEAR)
+  });
+  const ofMap = { ...onCard(field), reliefNear: numbersTexture(near.range, near.cols, near.rows, gl.RG16F, gl.RG, gl.NEAREST) };
 
   const layer = (picture, at, rotation, given) => {
     const corners = cornersOf(at, rotation), image = images[picture], cutOff = liesOnMap(corners, EDGES, 0.02);
-    const made = { corners, cutOff, texture: pictureTexture(image), near: white, heights: white };
+    const made = { corners, cutOff, texture: pictureTexture(image), maps: { reliefHeights: white, reliefNear: white, reliefFaces: none, reliefLayers: white, reliefPaint: none } };
     if ( given?.shape === "auto" ) {
       const sheet = placeOnSheet(field, corners);
-      if ( liesNearHeights(near, sheet) ) return { ...made, piece: followingPiece(field, sheet), near: nearby, heights };
+      if ( liesNearHeights(near, sheet) ) {
+        const follows = { ...made, piece: followingPiece(field, sheet), maps: ofMap };
+        return { ...follows, maps: { ...ofMap, reliefPaint: paintSides(follows, field) } };
+      }
     }
     if ( !given || (given.shape === "auto") ) return { ...made, piece: standingPiece({ shape: "level", height: 0 }) };
-    if ( ["rooted", "leaning"].includes(given.shape) ) {
-      const scale = Math.min(1, TILE_CELLS / Math.max(image.width, image.height));
+    if ( (given.shape !== "backdrop") && (field.low || field.high) ) {
+      made.ground = groundPiece(field, placeOnSheet(field, corners), plan.square);
+      for ( const name of ["Heights", "Near", "Faces", "Layers"] ) made.maps[`ground${name}`] = ofMap[`relief${name}`];
+    }
+    if ( ["rooted", "leaning", "block"].includes(given.shape) ) {
+      const scale = Math.min(1, TILE_CELLS / Math.max(image.width, image.height)), [, , across, down] = at;
       const cols = Math.ceil(image.width * scale), rows = Math.ceil(image.height * scale), pixels = readPixels(image, cols, rows);
-      const solid = Uint8Array.from({ length: cols * rows }, (_, i) => pixels[(4 * i) + 3] >> 7);
-      const rise = tileRise(solid, cols, rows, { ...given, across: at[2], down: at[3], open: openSides(corners, EDGES, 0.02) });
-      made.heights = numbersTexture(rise, cols, rows, gl.R16F, gl.RED, gl.LINEAR);
+      const alpha = Uint8Array.from({ length: cols * rows }, (_, i) => pixels[(4 * i) + 3]);
+      if ( given.shape === "block" ) {
+        const block = blockHeights(alpha, cols, rows, { across, down }), stands = { ...made, piece: standingPiece(given, block) };
+        Object.assign(stands.maps, onCard(block));
+        stands.maps.reliefPaint = paintSides(stands, block);
+        return stands;
+      }
+      const rise = tileRise(alpha.map(value => value >> 7), cols, rows, { ...given, across, down, open: openSides(corners, EDGES, 0.02) });
+      made.maps.reliefHeights = numbersTexture(rise, cols, rows, gl.R16F, gl.RED, gl.LINEAR);
     }
     return { ...made, piece: standingPiece(given) };
   };
@@ -151,7 +200,8 @@ function makeLayers() {
 
 const KINDS = {
   reliefArt: "2fv", reliefSheet: "2fv", reliefQuad: "4fv", reliefScale: "2fv", reliefRange: "2fv", reliefCentre: "4fv",
-  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", size: "2fv"
+  reliefClip: "4fv", reliefSides: "2fv", reliefSkip: "1i", reliefEndless: "1i", reliefSun: "2fv", size: "2fv",
+  groundSheet: "2fv", groundScale: "2fv", groundRange: "2fv", groundSides: "2fv", groundSkip: "1i", groundMargin: "1f"
 };
 
 /** Where a place on the map is on the screen. */
@@ -161,26 +211,24 @@ function onScreen(x, y) {
 }
 
 function draw(program, layers) {
-  const { width, height } = map;
+  const { width, height } = map, whole = within ?? view, screen = whole.across / view.across, [x, y] = onScreen(whole.x, whole.y);
   const looking = {
-    x: width / 2, y: height / 2, width, height, unit: width / view.across / plan.square, strength: (show === "parallax") ? strength : 0
+    x, y, width: width * screen, height: height * screen, unit: width / view.across / plan.square, strength: (show === "parallax") ? strength : 0
   };
   const clip = [...onScreen(0, 0), ...onScreen(ACROSS, DOWN)];
   gl.viewport(0, 0, width, height);
   gl.clear(gl.COLOR_BUFFER_BIT);
-  for ( const { corners, cutOff, piece, texture, near, heights } of layers ) {
+  for ( const { corners, cutOff, piece, ground, texture, maps } of layers ) {
     const spots = [0, 2, 4, 6].flatMap(i => onScreen(corners[i], corners[i + 1]));
-    const values = { size: [width, height], reliefArt: [0, 0, 1, 0, 0, 1], ...shaderValues(piece, spots, looking, cutOff ? clip : undefined) };
-    for ( const [name, value] of Object.entries(values) ) gl[`uniform${KINDS[name]}`](gl.getUniformLocation(program, name), value);
-    for ( const [i, [name, bound]] of Object.entries({ sampler: texture, reliefHeights: heights, reliefNear: near }).entries() ) {
-      gl.activeTexture(gl.TEXTURE0 + i);
-      gl.bindTexture(gl.TEXTURE_2D, bound);
-      gl.uniform1i(gl.getUniformLocation(program, name), i);
-    }
+    const values = { size: [width, height], reliefArt: [0, 0, 1, 0, 0, 1], ...shaderValues(piece, spots, looking, cutOff ? clip : undefined, ground) };
+    fill(program, values, { sampler: texture, ...maps });
     gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
   }
   drawLabels();
 }
+
+/** The names and heights of the areas, once they have been asked for. Finding a place for each takes too long for every frame. */
+let names = null;
 
 /** Draw the grid, which never moves, and the names and heights when they are asked for. */
 function drawLabels() {
@@ -206,7 +254,7 @@ function drawLabels() {
   if ( every < 1 ) lines(every);
   pen.stroke();
 
-  const outline = (name, height, rings, spot, fill) => {
+  const outline = (height, rings, fill) => {
     pen.beginPath();
     for ( const ring of rings ) { line(...ring); pen.closePath(); }
     pen.strokeStyle = (height < 0) ? "#3aa0ff" : "#ff9d2e";
@@ -214,20 +262,20 @@ function drawLabels() {
     pen.lineWidth = Math.max(2, square / 24);
     pen.fill("evenodd");
     pen.stroke();
-    words.push([`${name}, ${height} ${plan.units}`, onScreen(...spot)]);
   };
+  const label = (name, height, x, y) => words.push([`${name}, ${height} ${plan.units}`, onScreen(x, y)]);
   const [ox, oy] = settings.origin;
-  for ( const [i, { name, height, parts }] of settings.areas.entries() ) {
-    const above = settings.areas.slice(i + 1).flatMap(area => area.parts);
-    for ( const part of parts ) {
-      const rings = part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), [x, y] = labelSpot(part, above);
-      outline(name, height, rings, [x + ox, y + oy], 0.2);
-    }
+  for ( const { shape, height, parts } of settings.areas ) {
+    // Steps can go on under each other, and their colours would add up until they hide the picture.
+    for ( const part of parts ) outline(height, part.map(ring => ring.map(([x, y]) => [x + ox, y + oy])), (shape === "stairs") ? 0 : 0.2);
   }
+  names ??= areaLabels(settings.areas);
+  for ( const { name, height, spot: [x, y] } of names ) label(name, height, x + ox, y + oy);
   for ( const tile of plan.tiles ) {
     const given = readTile(tile, tile.overhead), c = cornersOf(tile.at, tile.rotation);
     if ( !given || (given.shape === "auto") ) continue;
-    outline(tile.picture, given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2], 0);
+    outline(given.height, [[[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]]], 0);
+    label(tile.picture, given.height, (c[0] + c[2]) / 2, (c[1] + c[3]) / 2);
   }
 
   pen.font = `600 ${size}px system-ui, sans-serif`;
@@ -308,19 +356,22 @@ function wander(time) {
 
 function start() {
   if ( !gl ) throw new Error("this browser can't draw 3D graphics");
-  const program = makeProgram(), layers = makeLayers();
+  const layers = makeLayers(), program = makeProgram(...PICTURE_SHADERS);
   gl.clearColor(0.078, 0.102, 0.11, 1);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
   // The address can ask for one view, to take a picture of: a spot and the squares from side to side (or else the
-  // whole map), and what to show, such as ?look=9,12,20 or ?look=heights or ?look=9,12,20,heights.
+  // whole map), and what to show, such as ?look=9,12,20 or ?look=heights or ?look=9,12,20,heights. Another spot and
+  // number of squares make it a close-up of that part of the view: ?look=9,12,20,2,3,4.
   const look = new URLSearchParams(location.search).get("look")?.split(",");
   document.body.classList.toggle("bare", !!look);
   touched = !!look;
   choose(look?.find(part => ["flat", "heights"].includes(part)) ?? "parallax");
-  const [x, y, across] = (look ?? []).map(Number), whole = look && !across;
-  if ( across ) move(x, y, across);
+  const [x, y, across, nearX, nearY, nearAcross] = (look ?? []).map(Number), whole = look && !across;
+  if ( nearAcross ) within = { x, y, across };
+  if ( nearAcross ) Object.assign(view, { x: nearX, y: nearY, across: nearAcross });
+  else if ( across ) move(x, y, across);
 
   const fit = () => {
     for ( const canvas of [map, labels] ) {
