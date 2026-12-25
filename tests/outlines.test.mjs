@@ -124,9 +124,15 @@ test("walls that cross or meet become one outline", () => {
 test("a gap that is too narrow to draw is closed, a wider one stays", () => {
   near(outlineOf([wall([[1, 1], [3, 1]]), wall([[1, 1.25], [3, 1.25]])]), [[[1, 0.9], [3, 0.9], [3, 1.35], [1, 1.35]]]);
   assert.equal(outlineOf([wall([[1, 1], [3, 1]]), wall([[1, 1.3], [3, 1.3]])]).length, 2);
-  // Two walls that end at the same spot leave a wedge open on the outside of the bend.
+  // Two walls that end at the same spot leave a wedge open on the outside of the bend. It is closed as far as it is narrow.
   near(outlineOf([wall([[1, 1], [3, 1]]), wall([[3, 1], [5, 2]])]),
     [[[1, 0.9], [3, 0.9], [3.045, 0.911], [5.045, 1.911], [4.955, 2.089], [2.976, 1.1], [1, 1.1]]]);
+  near(outlineOf([wall([[1, 1], [3, 1]]), wall([[3, 1], [4.532, 2.286]])])[0].slice(1, 5), [[3, 0.9], [3, 0.909], [3.059, 0.93], [3.064, 0.923]]);
+  near(outlineOf([wall([[5, 1], [3, 1]]), wall([[3, 1], [1.468, 2.286]])])[0].slice(1, 5), [[2.936, 0.923], [2.941, 0.93], [3, 0.909], [3, 0.9]]);
+  // So is the sharp corner of a room.
+  near(outlineOf([wall([[1, 2], [5, 1], [5, 3]], { loop: true })])[1], [[1.537, 1.969], [1.537, 2.031], [4.9, 2.872], [4.9, 1.128]]);
+  // The hole in the middle of a tiny triangle isn't narrow, but too small.
+  assert.equal(outlineOf([wall([[2, 1.76], [2.208, 2.12], [1.792, 2.12]], { loop: true })]).length, 1);
 });
 
 test("walls are left open for doors, but not for windows", () => {
@@ -136,20 +142,22 @@ test("walls are left open for doors, but not for windows", () => {
   assert.equal(notes[0], "Left open for doors: door_1 at 5,1, 2 squares wide.");
   near(outlineOf([door], { doors: "raised" }), [whole]);
   near(outlineOf([wall(line, { portals: [portal("window_1", 5, 1, 1)] })]), [whole]);
-  near(outlineOf([wall(line, { portals: [portal("door_1", 2.03, 1, 1)] })]), [[[3.03, 0.9], [9, 0.9], [9, 1.1], [3.03, 1.1]]]);
+  near(outlineOf([wall(line, { portals: [portal("door_1", 2.03, 1, 1)] })], { doors: "apart" }), [[[3.03, 0.9], [9, 0.9], [9, 1.1], [3.03, 1.1]]]);
 });
 
 test("a room with a door in its wall has no hole", () => {
-  const [ring, ...others] = outlineOf([wall(room, { loop: true, portals: [portal("door_1", 3, 1, 1)] })]);
+  const { area, notes } = painted([wall(room, { loop: true, portals: [portal("door_1", 3, 1, 1)] })]), [ring, ...others] = area.outline;
   assert.equal(others.length, 0);
+  assert.ok(!notes.some(note => note.startsWith("Closed walls")), "it can't be a block");
   near(ring, [[0.9, 1], [1, 0.9], [2, 0.9], [2, 1.1], [1.1, 1.1], [1.1, 3.9], [4.9, 3.9], [4.9, 1.1], [4, 1.1], [4, 0.9], [5, 0.9], [5.1, 1],
     [5.1, 4], [5, 4.1], [1, 4.1], [0.9, 4]]);
 });
 
 test("what a door is painted over stays on the ground too, unless the doors are pictures of their own", () => {
-  const doors = [wall([[1, 1], [1, 3]]), wall([[1, 3], [3, 3]], { portals: [portal("door_18", 2, 3, 0.988)] }), wall([[2, 2], [2, 4]])];
-  near(outlineOf(doors, { doors: "apart" }), [[[0.9, 1], [1.1, 1], [1.1, 3], [0.9, 3]], [[1.9, 2], [2.1, 2], [2.1, 4], [1.9, 4]]]);
-  near(outlineOf(doors), [[[0.9, 1], [1.1, 1], [1.1, 2.846], [0.996, 2.846], [0.996, 3], [0.9, 3]],
+  // The first wall ends just past the post. Nothing is left of it there, because that would be too thin.
+  const doors = [wall([[1, 1], [1, 3.16]]), wall([[1, 3], [3, 3]], { portals: [portal("door_18", 2, 3, 0.988)] }), wall([[2, 2], [2, 4]])];
+  near(outlineOf(doors, { doors: "apart" }), [[[0.9, 1], [1.1, 1], [1.1, 3.16], [0.9, 3.16]], [[1.9, 2], [2.1, 2], [2.1, 4], [1.9, 4]]]);
+  near(outlineOf(doors), [[[0.9, 1], [1.1, 1], [1.1, 2.846], [0.996, 2.846], [0.996, 3.16], [0.9, 3.16]],
     [[1.9, 3.105], [2.1, 3.105], [2.1, 4], [1.9, 4]], [[1.9, 2], [2.1, 2], [2.1, 2.895], [1.9, 2.895]]]);
 });
 
@@ -174,19 +182,20 @@ test("grown walls get thicker on both sides", () => {
   const [around, inside] = outlineOf([wall(room, { loop: true })], { grow: 0.1 }), least = ring => Math.min(...ring.map(([x]) => x));
   near([least(around), least(inside)], [0.8, 1.2]);
   near(inside, [[1.2, 1.2], [1.2, 3.8], [4.8, 3.8], [4.8, 1.2]]);
+  assert.equal(outlineOf([wall([[1, 1], [3, 1]]), wall([[1, 1.3], [3, 1.3]])], { grow: 0.02 }).length, 1, "the gap gets too narrow");
 });
 
 test("a wall painted over a raised thing is reported, and can be cut off it", () => {
-  const map = { ...level, walls: [wall([[5, 1.45], [9, 1.45]])] }, area = areaFor(map, outlinesAt(map, 7, 1)[0], { all: true });
+  const map = { ...level, walls: [wall([[5, 1.345], [9, 1.345]])] }, area = areaFor(map, outlinesAt(map, 7, 1)[0], { all: true });
   const { area: same, notes } = underWalls(map, area, { across: 20, down: 20 });
   assert.equal(same, area);
-  assert.match(notes[0], /^A painted wall lies over part of it: 6\.99,1 \(12%\)\. --cut/);
+  assert.match(notes[0], /^A painted wall lies over part of it: 6\.99,1 \(23%\)\. --cut/);
 
   const { area: cut } = underWalls(map, area, { across: 20, down: 20, cut: true });
   near(cut.circle, [[8.998, 3.996, 0.376]]);
-  assert.equal(cut.outline.length, 1);
-  assert.ok(cut.outline[0].every(([, y]) => y <= 1.325));
-  assert.ok(Math.abs(areaOf(cut.outline[0]) - (0.88 * Math.PI * 0.501 * 0.501)) < 0.005);
+  assert.equal(cut.outline.length, 1, "what sticks out on the far side of the wall is too thin");
+  assert.ok(cut.outline[0].every(([, y]) => y <= 1.22));
+  assert.ok(Math.abs(areaOf(cut.outline[0]) - (0.77 * Math.PI * 0.501 * 0.501)) < 0.005);
   assert.deepEqual(underWalls({ ...map, walls: [] }, area, { across: 20, down: 20, cut: true }), { area, notes: [] });
 });
 
@@ -198,5 +207,7 @@ test("outlines are joined exactly, however they touch", () => {
   assert.deepEqual(joinRings([box(0, 0, 3, 3)], [box(1, 1, 1, 1)]), [box(0, 0, 3, 3), [[1, 1], [1, 2], [2, 2], [2, 1]]]);
   assert.deepEqual(joinRings([box(0, 0, 3, 3)], [box(1, -1, 1, 5)]), [box(0, 0, 1, 3), box(2, 0, 1, 3)]);
   assert.deepEqual(joinRings([box(0, 0, 1, 1)], [box(-1, -1, 3, 3)]), []);
+  // Rounding puts the spots along this slanted line a hair beside it.
+  assert.deepEqual(joinRings([[[0, 0], [3, 1], [0, 1]], [[0, 0], [3, 0], [3, 1], [2, 2 / 3], [1, 1 / 3]]]), [box(0, 0, 3, 1)]);
   assert.deepEqual(closeGaps([box(0, 0, 1, 1), box(1.05, 0, 1, 1)], 0.1).map(ring => areaOf(ring).toFixed(3)), ["2.050"]);
 });
