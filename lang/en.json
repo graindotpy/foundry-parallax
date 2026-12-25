@@ -3,7 +3,7 @@
     "Tab": "Parallax",
     "ShowHeights": "Show parallax heights",
     "Squares": "squares",
-    "PictureMissing": "The height picture {picture} could not be loaded, so the map is flat.",
+    "PictureMissing": "The height picture {picture} could not be loaded, so the map goes without it.",
     "Settings": {
       "Strength": { "Name": "Parallax strength", "Hint": "How far raised and lowered scenery leans on your screen, in percent. Turn it down if the movement bothers you or your computer struggles; 0 turns it off. Only changes what you see." }
     },
