@@ -62,9 +62,16 @@ const FILTER_VERTEX = `precision highp float;
 
 /**
  * Takes the brightest of what is around the wall.
- * @param {boolean} seenOnly    Only count the places that can be seen, so that light in a room next door doesn't show?
+ *
+ * The colour of a lamp is different: Foundry makes it as strong as the picture under it is bright, so what is beside the
+ * wall has the brightness of the floor in it. That is taken out again, and the brightness of the wall itself put in. An
+ * average does that evenly, where the brightest would pick out every crack in the floor. This is how all but a few of the
+ * techniques that a lamp can have work; with those the colour is a little stronger or weaker than on a flat wall.
+ * @param {object} use
+ * @param {boolean} use.seenOnly    Only count the places that can be seen, so that light in a room next door doesn't show?
+ * @param {boolean} use.tint        Is it for the colour of light?
  */
-const filterFragment = seenOnly => `precision highp float;
+const filterFragment = ({ seenOnly, tint }) => `precision highp float;
   varying vec2 vTextureCoord;
   varying vec2 vScreenCoord;
   uniform sampler2D uSampler;
@@ -73,19 +80,30 @@ const filterFragment = seenOnly => `precision highp float;
   uniform vec4 inputClamp;
   uniform vec2 screenDimensions;
   ${seenOnly ? "uniform sampler2D visionTexture; uniform bool hasVision;" : ""}
+  ${tint ? `uniform sampler2D primaryTexture;
+  float brightness(vec2 at) {          // the same as Foundry's perceivedBrightness
+    vec3 color = texture2D(primaryTexture, at).rgb;
+    return sqrt(dot(vec3(0.2126, 0.7152, 0.0722), color * color));
+  }` : ""}
   void main() {
     gl_FragColor = texture2D(uSampler, vTextureCoord);
     vec4 guide = texture2D(guideTexture, vScreenCoord);
     if ( guide.a < 0.5 ) return;
     ${seenOnly ? "bool found = false;    // What is here already is the light on the floor behind the wall." : ""}
+    ${tint ? "vec3 light = vec3(0.0); float under = 0.0;" : ""}
     for ( int i = 0; i < 24; i++ ) {
       float turn = 0.3927 * float(i), away = guide.b * (i < 16 ? 1.0 : 0.6);
       if ( i >= 16 ) turn *= 2.0;
       vec2 off = guide.rg + (away * vec2(cos(turn), sin(turn)));
       ${seenOnly ? "if ( hasVision && (texture2D(visionTexture, vScreenCoord + (off / screenDimensions)).r < 0.05) ) continue;" : ""}
       vec4 there = texture2D(uSampler, clamp(vTextureCoord + (off * inputSize.zw), inputClamp.xy, inputClamp.zw));
-      ${seenOnly ? "gl_FragColor = found ? max(gl_FragColor, there) : there; found = true;" : "gl_FragColor = max(gl_FragColor, there);"}
+      ${tint ? `found = true;
+      if ( max(there.r, max(there.g, there.b)) < 0.002 ) continue; // The lamp doesn't reach there.
+      light += there.rgb;
+      under += brightness(vScreenCoord + (off / screenDimensions));`
+    : seenOnly ? "gl_FragColor = found ? max(gl_FragColor, there) : there; found = true;" : "gl_FragColor = max(gl_FragColor, there);"}
     }
+    ${tint ? "if ( found ) gl_FragColor = vec4(min(light * brightness(vScreenCoord) / max(under, 0.02), vec3(1.0)), 1.0);" : ""}
   }`;
 
 /* -------------------------------------------- */
@@ -135,7 +153,7 @@ function targets() {
   return [
     { container: canvas.masks.vision, last: true },
     { container: canvas.visibility },
-    ...[illumination, coloration].map(container => ({ container, seenOnly: true }))
+    ...[illumination, coloration].map(container => ({ container, seenOnly: true, tint: container === coloration }))
   ].filter(({ container }) => container);
 }
 
@@ -143,15 +161,17 @@ function targets() {
  * Make the filter for a container.
  * @param {object} use
  * @param {boolean} [use.seenOnly]     Is it for light, of which only what can be seen counts?
+ * @param {boolean} [use.tint]         Is it for the colour of light, which goes by the picture under it?
  * @param {boolean} [use.keepsSeen]    Is it for the vision mask, of which the light needs a copy?
  * @param {PIXI.RenderTexture} guideTexture
  * @param {PIXI.RenderTexture} seen    What can be seen, before the tops of walls are added to it. The filter for the
  *   vision mask fills it in and those for the light read it: with the tops in it, a lamp next door would show on them.
  * @param {PIXI.Filter} [beside]    A filter that the container has already. All of them share one texture, as fine as the coarsest wants.
  */
-function makeFilter({ seenOnly = false, keepsSeen = false }, guideTexture, seen, beside) {
-  const filter = new PIXI.Filter(FILTER_VERTEX, filterFragment(seenOnly), {
-    guideTexture, screenDimensions: [1, 1], ...(seenOnly ? { visionTexture: seen, hasVision: false } : {})
+function makeFilter({ seenOnly = false, tint = false, keepsSeen = false }, guideTexture, seen, beside) {
+  const filter = new PIXI.Filter(FILTER_VERTEX, filterFragment({ seenOnly, tint }), {
+    guideTexture, screenDimensions: [1, 1], ...(seenOnly ? { visionTexture: seen, hasVision: false } : {}),
+    ...(tint ? { primaryTexture: canvas.primary.renderTexture } : {})
   });
   if ( beside ) {
     for ( const key of ["resolution", "multisample", "autoFit"] ) filter[key] = beside[key];
@@ -202,8 +222,8 @@ export function shapeSight(field, currentView) {
 
   const { width, height } = canvas.app.renderer.screen;
   const seen = PIXI.RenderTexture.create({ width, height, resolution: guide.renderTexture.resolution, scaleMode: PIXI.SCALE_MODES.NEAREST });
-  const added = targets().map(({ container, last, seenOnly }) => {
-    const others = container.filters ?? [], filter = makeFilter({ seenOnly, keepsSeen: last }, guide.renderTexture, seen, others[0]);
+  const added = targets().map(({ container, last, seenOnly, tint }) => {
+    const others = container.filters ?? [], filter = makeFilter({ seenOnly, tint, keepsSeen: last }, guide.renderTexture, seen, others[0]);
     container.filters = last ? [...others, filter] : [filter, ...others];
     const area = container.filterArea;
     container.filterArea ??= canvas.app.renderer.screen;

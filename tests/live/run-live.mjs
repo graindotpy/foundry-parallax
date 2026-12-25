@@ -124,6 +124,7 @@ const PICTURES = {
   roof: picture("roof", 3, 3, "purple"),
   // Two rooms with a wall round them, two steps in the corner, and nothing else.
   rooms: picture("rooms", 20, 15, "white", [["cyan", "box", 2.85, 2.85, 14.3, 9.3], ["white", "box", 3.15, 3.15, 8.7, 8.7], ["white", "box", 12.15, 3.15, 4.7, 8.7]]),
+  dusk: picture("dusk", 20, 15, "grey", [["cyan", "box", 2.85, 2.85, 14.3, 9.3], ["grey", "box", 3.15, 3.15, 8.7, 8.7], ["grey", "box", 12.15, 3.15, 4.7, 8.7]]),
   steps: picture("steps", 20, 15, "grey", [mark("red", 2.5, 2.5), mark("blue", 5.5, 2.5)]),
   slate: picture("slate", 4, 4, "white"),
   token: picture("token", 1, 1, "orange")
@@ -733,6 +734,24 @@ try {
     await look([9, 5, 12], { save: "9 walls, where they meet" });
     const joint = await page.evaluate(() => [11, 11.4, 11.8, 12].flatMap(x => [2.92, 3, 3.08].map(y => Math.max(...gspxTest.pixel(x, y, 30)))));
     check("the tops are whole up to where walls meet", Math.min(...joint) > 150, joint.join());
+    // Coloured lamps: a raised wall gets the colour that Foundry gives the same paint when it is flat, whatever the floor.
+    for ( const [name, floor] of [["pale", PICTURES.rooms], ["dark", PICTURES.dusk]] ) {
+      const lamp = (at, color) => ({ at, config: { bright: 60, dim: 60, attenuation: 0, color, alpha: 0.4 } });
+      await show(await makeScene(`Lamps ${name}`, floor, {
+        ...setup, scene: { tokenVision: true, environment: { darknessLevel: 1, globalLight: { enabled: false } } }, lights: [lamp([7, 5], "#ff4400"), lamp([5, 9], "#4400ff")]
+      }));
+      await see();
+      await look(WHOLE, { save: `9 walls, coloured lamps on a ${name} floor` });
+      const raised = await page.evaluate(() => [[2.95, 6], [7, 2.95], [3, 9], [9, 12.05]].map(([x, y]) => gspxTest.pixel(x, y, 30)));
+      await setStrength(0);
+      await page.waitForTimeout(700);
+      await look(WHOLE);
+      const flat = await page.evaluate(() => [[3.08, 6], [7, 3.08], [3.08, 9], [9, 11.92]].map(([x, y]) => gspxTest.pixel(x, y, 0)));
+      await setStrength(100);
+      await page.waitForTimeout(700);
+      const off = Math.max(...raised.flatMap((colour, i) => colour.map((value, k) => Math.abs(value - flat[i][k]))));
+      check(`coloured lamps tint raised walls like flat ones, beside a ${name} floor`, off <= 12, `at most ${off} of 255 off: ${JSON.stringify({ raised, flat })}`);
+    }
     await show(areas);
     check("and the next scene is left alone", (await added()) === "0,0,0", await added());
   });

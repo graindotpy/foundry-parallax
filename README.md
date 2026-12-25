@@ -212,9 +212,11 @@ else the size has to come from the picture. Positions match a picture of the who
   however steep it is.
 - Foundry hides what lies past a wall that blocks sight, and such a wall is mostly drawn along the middle of a painted
   one. So `scripts/sight.mjs` draws a guide the size of the screen, which says for each pixel with a raised wall on it
-  where that bit of wall is on the ground. Filters on the vision mask, the explored fog and the light use it to give such
-  a pixel the brightest of what is around that spot. Light only counts where it can be seen, so that a lamp next door
-  doesn't show. What tokens can see and the saved fog don't change. A scene without raised walls has no guide or filters.
+  where that bit of wall is on the ground. Filters on the vision mask, the explored fog and the light use it to give
+  such a pixel the brightest of what is around that spot. Light only counts where it can be seen, so that a lamp next
+  door doesn't show. The colour of a lamp goes by how bright the picture under it is, so it is worked out again for the
+  wall's own paint. What tokens can see and the saved fog don't change. A scene without raised walls has no guide or
+  filters.
 - Where the edge of something in front runs through a pixel, the shader looks from four places in it, which makes the edge
   smooth.
 - The plan is saved as is: areas and scene settings in `flags.grainserver-parallax` on the scene, and `shape`, `height`,
