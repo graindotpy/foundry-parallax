@@ -205,6 +205,7 @@ try {
       if ( view ) game.modules.get(MOD).api.look(...view);
       await gspxTest.frames();
     }, [MOD, view]);
+    await on.waitForTimeout(150); // Without this, one screenshot in twenty still shows the view from before.
     const png = await on.screenshot();
     if ( save ) writeFileSync(join(SHOTS, `${save}.png`), png);
     return on.evaluate(async png => { document.body.classList.remove("gspx-bare"); return gspxTest.find(png); }, png.toString("base64"));
