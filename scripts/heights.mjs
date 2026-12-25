@@ -312,59 +312,101 @@ const ROUND_CORNER = 1.5 * WALL_REACH;
 /** How close to such a wall a raised part has to come to belong to it. */
 const TOUCHES = 0.1;
 
-/** How much further than the wall to look for what is seen and lit beside it. Light stops a little before a wall. */
-const PAST_WALL = 0.2;
+/** A raised part goes on past the middle between two walls by more than this, in squares, if both of them are its sides. */
+const TWO_SIDES = 0.07;
 
-/** How far each cell of a map is from the nearest of these lines, in squares, up to a little over WALL_REACH. */
-function lineDistances(lines, cols, rows, cells) {
-  const reach = WALL_REACH * cells, away = new Float32Array(cols * rows).fill(2 * WALL_REACH);
-  for ( const line of lines ) {
+/** The most walls that can be told apart. Their numbers are kept as half floats, which are exact up to here. */
+const MOST_WALLS = 2048;
+
+/**
+ * How far each cell of a map is from the nearest of these lines, in squares, up to a little over WALL_REACH, and which one that
+ * is. Where two of them meet, the first one counts for the cells that are as near to both.
+ */
+function nearestLines(lines, cols, rows, cells) {
+  const reach = WALL_REACH * cells, away = new Float32Array(cols * rows).fill(2 * WALL_REACH), nearest = new Uint32Array(cols * rows);
+  for ( const [n, line] of lines.entries() ) {
     const [x1, y1, x2, y2] = line.map(value => value * cells);
     const left = Math.max(0, Math.floor(Math.min(x1, x2) - reach)), right = Math.min(cols, Math.ceil(Math.max(x1, x2) + reach));
     const top = Math.max(0, Math.floor(Math.min(y1, y2) - reach)), bottom = Math.min(rows, Math.ceil(Math.max(y1, y2) + reach));
     for ( let y = top; y < bottom; y++ ) {
       for ( let x = left, i = (y * cols) + left; x < right; x++, i++ ) {
-        away[i] = Math.min(away[i], distanceToLine(x + 0.5, y + 0.5, [x1, y1], [x2, y2]) / cells);
+        const distance = distanceToLine(x + 0.5, y + 0.5, [x1, y1], [x2, y2]) / cells;
+        if ( distance < away[i] - 1e-4 ) { away[i] = distance; nearest[i] = n; }
       }
     }
   }
-  return away;
+  return { away, nearest };
 }
 
 /**
- * Which cells of a raised part are a wall, or a pillar with walls around it? What goes further than WALL_REACH from the
- * walls that block sight is not, and neither is what lies around that: the rim and the corners of a platform are floor
- * like the rest of it. A stretch of a long wall that nothing blocks sight along doesn't change the rest of that wall.
- * @param {Float32Array} depth     From depthInside
- * @param {number} w
- * @param {number} h
- * @param {(x: number, y: number) => number} away    How far a cell is from the nearest wall that blocks sight, in squares
- * @param {{cellWidth: number, cellHeight: number}} cell
- * @returns {Float32Array|null}    For each cell of a wall how far around it to look for the floor beside it, in squares, and 0
- *   for the others. Null if there are none. It is the same all across a wall, so that its lit part ends in a straight line.
+ * Which cells of a raised part are a wall, or a pillar with walls around it, and to which of the walls that block sight does
+ * each belong? What goes further than WALL_REACH from those is not a wall, and neither is what lies around that: the rim and
+ * the corners of a platform are floor like the rest of it. But a thin wall that starts at a platform is whole.
+ * @param {{depth: Float32Array, left: number, top: number, w: number, h: number}} part    Its cells, with their depthInside
+ * @param {object} map
+ * @param {Float32Array} map.away             From nearestLines
+ * @param {Uint32Array} map.nearest
+ * @param {[number, number, number, number][]} map.walls    The walls that block sight, in squares
+ * @param {number} map.cols
+ * @param {number} map.cells
+ * @param {number[][]} table    The walls found so far, to which this adds. For each one: across and down of both ends, half of how
+ *   far it is to the walls on the other side of the raised part, or 0 if there are none, and how far to the left that is
+ * @returns {Uint16Array|null}    For each cell the number of its wall in the table, from 1 on, or 0. Null if the part doesn't touch any.
  */
-function wallCells(depth, w, h, away, cell) {
-  const near = new Uint8Array(w * h).fill(1), far = new Float32Array(w * h);
-  let nearest = Infinity, floor = false;
-  for ( let k = 0; k < near.length; k++ ) {
+function wallCells({ depth, left, top, w, h }, { away, nearest, walls, cols, cells }, table) {
+  const on = k => ((top + Math.floor(k / w)) * cols) + left + (k % w);
+  const own = new Uint8Array(w * h), near = new Uint8Array(w * h).fill(1);
+  let least = Infinity, floor = false;
+  for ( let k = 0; k < own.length; k++ ) {
     if ( depth[k] < 0 ) continue;
-    far[k] = away(k % w, Math.floor(k / w));
-    nearest = Math.min(nearest, far[k]);
-    if ( far[k] > WALL_REACH ) { near[k] = 0; floor = true; }
+    own[k] = 1;
+    const far = away[on(k)];
+    least = Math.min(least, far);
+    if ( far > WALL_REACH ) { near[k] = 0; floor = true; }
   }
-  if ( nearest > TOUCHES ) return null;
-  const size = { ...cell, open: { left: true, top: true, right: true, bottom: true } };
-  const toFloor = floor ? edgeDistance(near, w, h, size) : null;
-  const inside = edgeDistance(Uint8Array.from(depth, d => (d < 0 ? 0 : 1)), w, h, size);
-  let any = false;
-  const reach = new Float32Array(w * h);
-  for ( let k = 0; k < reach.length; k++ ) {
-    if ( toFloor && (toFloor[k] <= ROUND_CORNER) ) continue;
-    reach[k] = Math.min(WALL_REACH, (depth[k] < 0 ? away(k % w, Math.floor(k / w)) : far[k]) + inside[k]) + PAST_WALL;
-    any ||= depth[k] >= 0;
+  if ( least > TOUCHES ) return null;
+  const size = { cellWidth: 1 / cells, cellHeight: 1 / cells, open: { left: true, top: true, right: true, bottom: true } };
+  const inside = edgeDistance(own, w, h, size);
+  if ( floor ) {
+    const toFloor = edgeDistance(near, w, h, size);
+    let end = [];
+    for ( let k = 0; k < own.length; k++ ) {
+      if ( own[k] && (toFloor[k] <= ROUND_CORNER) ) own[k] = 0;
+      else if ( own[k] ) end.push(k);
+    }
+    // A thin wall that starts at the platform goes on from here, which a corner doesn't. Take back the piece in between.
+    for ( let far = 0; far <= (ROUND_CORNER - WALL_REACH) * cells; far++ ) {
+      end = end.flatMap(k => [k - 1, k + 1, k - w, k + w]).filter(k => (depth[k] >= 0) && !own[k] && (toFloor[k] > WALL_REACH) && (own[k] = 1));
+    }
   }
-  return any ? reach : null;
+
+  // Does the raised part end to the left and to the right of each of the walls, or at other walls? Then its cells only go up to
+  // the middle, and the floor on that side is past the others.
+  const sides = new Map();
+  for ( let k = 0; k < own.length; k++ ) {
+    if ( !own[k] ) continue;
+    const n = nearest[on(k)], [x1, y1, x2, y2] = walls[n], dx = x2 - x1, dy = y2 - y1;
+    const x = ((left + (k % w) + 0.5) / cells) - x1, y = ((top + Math.floor(k / w) + 0.5) / cells) - y1;
+    const off = ((x * dy) - (y * dx)) / (Math.hypot(dx, dy) || 1), side = (off > 0) ? 0 : 2;
+    const far = sides.get(n) ?? [0, 0, 0, 0];
+    far[side] = Math.max(far[side], Math.abs(off));
+    far[side + 1] = Math.max(far[side + 1], Math.abs(off) + inside[k]);
+    sides.set(n, far);
+  }
+  const numbers = new Map();
+  for ( const [n, far] of sides ) {
+    const [one, other] = [0, 2].map(side => (far[side + 1] - far[side] > TWO_SIDES) ? Math.min(2 * WALL_REACH, far[side + 1]) : 0);
+    if ( table.length < MOST_WALLS ) numbers.set(n, table.push([...walls[n], (one + other) / 2, (one - other) / 2]));
+  }
+  // The cells right around it too, because a sheer side is read from both sides of its outline.
+  return Uint16Array.from(own, (is, k) => (is || ((depth[k] < 0) && (depth[k] > -BESIDE))) ? numbers.get(nearest[on(k)]) ?? 0 : 0);
 }
+
+/**
+ * How much what stands on the ground close to a wall that blocks sight goes by the ground right under it, by how far away the
+ * wall is: 0 to a little under 1. Something tall can lean over the wall there, to where it is dark.
+ */
+const standsBy = away => 0.999 * Math.min(1, Math.max(0, 2 * (1 - (away / WALL_REACH))));
 
 /** The height of a cell on a sheet from mapHeights, of which the values start at i. */
 const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
@@ -373,9 +415,10 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * Work out the height of every spot on a map. A later area lies on top of the earlier ones.
  *
  * A cell of the sheet has four values: the height inside the nearest sheer side, the height outside it, how deep inside it
- * the cell is (below 0 is outside), and for a raised wall how far around the cell to look for the floor beside it, in
- * squares, or 0. That is how the tops of walls get seen and lit along with the floor (sight.mjs). Read between cells like
- * any picture, they put sheer sides exactly at their outline, at any angle, where a single height would make them jagged.
+ * the cell is (below 0 is outside), and how it is seen and lit (sight.mjs). From 1 on that is the number of the wall that a bit
+ * of raised wall belongs to: read it from the cell itself. Between 0 and 1 it is for what else stands close to a wall that
+ * blocks sight and can lean over it: how much it goes by the ground right under it. Read between cells like any picture, the
+ * first three put sheer sides exactly at their outline, at any angle, where a single height would make them jagged.
  * @param {object} map
  * @param {number} map.across             The map's size in squares
  * @param {number} map.down
@@ -383,8 +426,9 @@ const heightOf = (sheet, i) => sheet[i + 2] < 0 ? sheet[i + 1] : sheet[i];
  * @param {[number, number]} [map.origin] Where the areas' positions are measured from, in squares
  * @param {(cols: number, rows: number) => Float32Array} [map.ground]   The heights underneath the areas, if not all 0
  * @param {[number, number, number, number][]} [map.walls]   The walls that block sight: across and down of both ends, in squares
- * @returns {{sheet: Float32Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean}}
- *   walled: does any raised part belong to a wall that blocks sight?
+ * @returns {{sheet: Float32Array, cols: number, rows: number, cells: number, low: number, high: number, walled: boolean, wallTable: Float32Array}}
+ *   walled: does any raised part belong to a wall that blocks sight? wallTable: those walls, four values each for all of them,
+ *   across and down of both ends, and then four more each, of which the first two are described at wallCells
  */
 export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls = [] }) {
   const cells = cellsPerSquare(across, down);
@@ -395,8 +439,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     sheet[i + 2] = -AROUND;
   }
 
-  const away = walls.length ? lineDistances(walls, cols, rows, cells) : null;
-  let walled = false;
+  const blocked = walls.length ? { ...nearestLines(walls, cols, rows, cells), walls, cols, cells } : null, table = [];
   const inCells = part => part.map(ring => ring.map(([x, y]) => [(x + origin[0]) * cells, (y + origin[1]) * cells]));
   for ( const { shape, height, base, slope, direction, climb = 0, parts } of areas ) {
     for ( const [n, part] of parts.entries() ) {
@@ -423,8 +466,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
       // The heights of a step's back and front, which don't depend on the steps below it.
       const step = (shape === "stairs") ? { back: (base ?? 0) + ((climb * (n + 1)) / parts.length), rise: height - (base ?? 0) - climb } : null;
 
-      const wall = (away && (shape === "level") && (height > 0)) ? wallCells(depth, w, h, (x, y) => away[((top + y) * cols) + left + x], cell) : null;
-      walled ||= !!wall;
+      const wall = (blocked && (shape === "level") && (height > 0)) ? wallCells({ depth, left, top, w, h }, blocked, table) : null;
 
       const rooted = (shape === "rooted") && (base === undefined);
       for ( let y = 0, k = 0; y < h; y++ ) {
@@ -446,7 +488,7 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
           sheet[i] = (beside || (deep >= 0)) ? own : under;
           sheet[i + 1] = (beside || (deep < 0)) ? outside : own;
           sheet[i + 2] = deep;
-          if ( beside || (deep >= 0) ) sheet[i + 3] = wall?.[k] ?? 0;
+          if ( beside || (deep >= 0) ) sheet[i + 3] = wall ? wall[k] : (blocked && (height > 0)) ? standsBy(blocked.away[i / 4]) : 0;
         }
       }
     }
@@ -458,7 +500,8 @@ export function mapHeights({ across, down, areas, origin = [0, 0], ground, walls
     if ( height < low ) low = height;
     else if ( height > high ) high = height;
   }
-  return { sheet, cols, rows, cells, low, high, walled };
+  const ends = table.flatMap(row => row.slice(0, 4)), sizes = table.flatMap(row => [...row.slice(4), 0, 0]);
+  return { sheet, cols, rows, cells, low, high, walled: table.length > 0, wallTable: Float32Array.from([...ends, ...sizes]) };
 }
 
 /**

@@ -168,13 +168,23 @@ test("a curved step is as high all along its front", () => {
   }
 });
 
-test("a raised wall along one that blocks sight is known, with how far around it to look for the floor", () => {
+/** What the sheet says about seeing a spot of a raised part: which wall that blocks sight it belongs to, if any. */
+function wallAt({ sheet, wallTable, cols, cells }, x, y) {
+  const number = sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3], i = 4 * (number - 1);
+  if ( number < 1 ) return number;
+  const [half, off] = wallTable.subarray((wallTable.length / 2) + i);
+  return { ends: [...wallTable.subarray(i, i + 4)], half, off };
+}
+
+test("a raised wall along one that blocks sight is known, with the line it goes by", () => {
   const wall = { height: 20, box: [4.9, 1, 0.2, 6] }, line = [[5, 1, 5, 7]];
-  const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
-  const field = heightsOf([wall], 10, 10, { walls: line });
+  const field = heightsOf([wall], 10, 10, { walls: [[1, 1, 1, 9], ...line] });
   assert.equal(field.walled, true);
-  for ( const at of [4.92, 5, 5.08] ) near(reachAt(field, at, 4), 0.3, 0.04, `at ${at}`);
-  assert.deepEqual([reachAt(field, 5.5, 4), reachAt(field, 2, 4)], [0, 0]);
+  for ( const at of [4.92, 5, 5.08] ) {
+    const { ends, half, off } = wallAt(field, at, 4);
+    assert.deepEqual([ends, half, off], [line[0], 0, 0]);
+  }
+  assert.deepEqual([wallAt(field, 5.5, 4), wallAt(field, 2, 4)], [0, 0]);
   const kinds = {
     "no walls": [[wall], []], "a wall far off": [[wall], [[8, 1, 8, 7]]], "a floor with a wall along it": [[{ height: 5, box: [5, 1, 4, 6] }], line],
     "a pit": [[{ height: -20, box: [4.9, 1, 0.2, 6] }], line], "a slope": [[{ ...wall, shape: "rooted" }], line]
@@ -182,24 +192,58 @@ test("a raised wall along one that blocks sight is known, with how far around it
   for ( const [kind, [areas, walls]] of Object.entries(kinds) ) assert.equal(heightsOf(areas, 10, 10, { walls }).walled, false, kind);
 });
 
-test("a stretch of wall that nothing blocks sight along doesn't change the rest, and no part of a platform is a wall", () => {
-  const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
+test("a bend, a corner and a wall that starts at another one go by the nearest line", () => {
+  const field = heightsOf([{ height: 20, box: [[2.9, 2.9, 5.2, 0.2], [2.9, 3, 0.2, 4], [5.9, 3, 0.2, 4]] }], 10, 10, { walls: [[3, 3, 8, 3], [3, 3, 3, 7], [6, 3, 6, 7]] });
+  const lineAt = (x, y) => wallAt(field, x, y).ends;
+  assert.deepEqual([lineAt(4, 3.05), lineAt(3.05, 5), lineAt(6.05, 5)], [[3, 3, 8, 3], [3, 3, 3, 7], [6, 3, 6, 7]]);
+  assert.deepEqual([lineAt(6, 2.95), lineAt(6.02, 3.09)], [[3, 3, 8, 3], [6, 3, 6, 7]], "on both sides of where they meet");
+  for ( const [x, y] of [[4, 3.05], [3.05, 5], [6.05, 5]] ) assert.equal(wallAt(field, x, y).half, 0, "nothing is behind another wall");
+});
+
+test("a thick wall or a pillar with walls on both sides is known by its middle", () => {
+  for ( const across of [1, 0.2] ) {
+    const box = [5 - (across / 2), 1, across, 8], walls = [[box[0], 1, box[0], 9], [box[0] + across, 9, box[0] + across, 1]];
+    const field = heightsOf([{ height: 20, box }], 10, 10, { walls });
+    for ( const at of [0.1, 0.9] ) {
+      const { ends: [x, from, , to], half, off } = wallAt(field, box[0] + (at * across), 5);
+      near(half, across / 2, 0.03); near(x + (((from < to) ? 1 : -1) * off), 5, 0.03, "its middle"); // Down the map, the left is on the right.
+    }
+  }
+  const pillar = heightsOf([{ height: 20, box: [4, 4, 1.5, 1.5] }], 10, 10, { walls: [[4, 4, 5.5, 4], [5.5, 4, 5.5, 5.5], [5.5, 5.5, 4, 5.5], [4, 5.5, 4, 4]] });
+  for ( const [x, y] of [[4.75, 4.1], [5.4, 4.75], [4.75, 5.4], [4.1, 4.75]] ) near(wallAt(pillar, x, y).half, 0.75, 0.06, `${x}, ${y}`);
+  const along = heightsOf([{ height: 20, box: [4.5, 1, 1, 8] }], 10, 10, { walls: [[5, 1, 5, 9]] });
+  assert.deepEqual([wallAt(along, 4.6, 5).half, wallAt(along, 5.4, 5).off], [0, 0], "one wall along the middle");
+});
+
+test("a thin wall is whole up to the platform that it meets, and no part of a platform is a wall", () => {
   const long = heightsOf([{ height: 20, box: [4.9, 0, 0.2, 10] }], 10, 10, { walls: [[5, 0, 5, 5]] });
-  near(reachAt(long, 5, 2), 0.3, 0.04);
-  assert.equal(reachAt(long, 5, 8), 0);
+  for ( const y of [2, 4.4, 4.9] ) assert.deepEqual(wallAt(long, 5, y).ends, [5, 0, 5, 5], `${y} down, beside a stretch that nothing blocks sight along`);
+  assert.ok(wallAt(long, 5, 8) < 1);
   const platform = heightsOf([{ height: 5, box: [3, 3, 4, 4] }], 10, 10, { walls: [[3, 3, 7, 3], [7, 3, 7, 7], [7, 7, 3, 7], [3, 7, 3, 3]] });
   assert.equal(platform.walled, false);
-  assert.equal(reachAt(platform, 3.05, 3.05), 0, "its corner");
-  const joined = heightsOf([{ height: 20, outline: [[0, 0], [10, 0], [10, 3], [5.1, 3], [5.1, 10], [4.9, 10], [4.9, 3], [0, 3]] }], 10, 10, { walls: [[0, 3, 10, 3], [5, 3, 5, 10]] });
-  near(reachAt(joined, 5, 3.6), 0.3, 0.04, "a thin wall that meets a thick one");
-  for ( const at of [3.1, 3.9, 5, 6.9] ) assert.equal(reachAt(platform, at, 5), 0);
+  for ( const [x, y] of [[3.05, 3.05], [3.1, 5], [3.9, 5], [5, 5], [6.9, 5]] ) assert.equal(wallAt(platform, x, y), 0, `${x}, ${y}`);
+  const outline = [[0, 0], [10, 0], [10, 3], [5.1, 3], [5.1, 10], [4.9, 10], [4.9, 3], [0, 3]];
+  const joined = heightsOf([{ height: 20, outline }], 10, 10, { walls: [[0, 3, 10, 3], [5, 3, 5, 10]] });
+  for ( const y of [3.05, 3.2, 3.6, 5] ) {
+    const { ends, half } = wallAt(joined, 5, y);
+    assert.deepEqual([ends, half], [[5, 3, 5, 10], 0], `${y} down`);
+  }
+  for ( const [x, y] of [[5, 2.9], [5.6, 2.95], [2, 2.5], [9.9, 0.1]] ) assert.equal(wallAt(joined, x, y), 0, `${x}, ${y}`);
 });
 
 test("what lies on top of a raised wall is no wall, and walls go by the place of the map", () => {
-  const reachAt = ({ sheet, cols, cells }, x, y) => sheet[(4 * ((Math.floor(y * cells) * cols) + Math.floor(x * cells))) + 3];
   const field = heightsOf([{ height: 20, box: [2.9, 0, 0.2, 6] }, { name: "B", height: 0, box: [2, 2, 2, 2] }], 10, 10, { origin: [2, 1], walls: [[5, 1, 5, 7]] });
-  near(reachAt(field, 5, 2), 0.3, 0.04);
-  assert.equal(reachAt(field, 5, 4), 0);
+  assert.deepEqual(wallAt(field, 5, 2).ends, [5, 1, 5, 7]);
+  assert.equal(wallAt(field, 5, 4), 0);
+});
+
+test("what stands close to a wall that blocks sight goes by the ground under it, less so further off", () => {
+  const field = heightsOf([{ height: 20, box: [5.2, 2, 2, 2] }, { shape: "stairs", height: 8, steps: 4, box: [2, 6, 2.95, 2] }, { height: -5, box: [5.2, 6, 2, 2] }], 10, 10, { walls: [[5, 1, 5, 9]] });
+  assert.equal(field.walled, false);
+  const foot = (x, y) => wallAt(field, x, y);
+  assert.ok((foot(5.25, 3) > 0.99) && (foot(5.25, 3) < 1), `beside the wall: ${foot(5.25, 3)}`);
+  near(foot(5.75, 3), 0.5, 0.05); assert.deepEqual([foot(6.1, 3), foot(5.1, 3), foot(5.3, 7)], [0, 0, 0]);
+  assert.ok(foot(4.9, 7) > 0.99, "stairs too");
 });
 
 test("positions can be measured from somewhere else, and a sheet of heights can lie underneath", () => {
