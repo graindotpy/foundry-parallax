@@ -55,7 +55,8 @@ export function checkPlan(plan, scene = plan) {
   const use = wanted => {
     const { flags, tiles, report } = changePlan(data, map, wanted);
     Object.assign(data.flags[MOD], flags);
-    for ( const { _id, flags } of tiles ) data.tiles.find(tile => tile._id === _id).flags = flags;
+    // Tiles without an id of their own go by their picture, and those with the same one have the same settings.
+    for ( const tile of data.tiles ) tile.flags = tiles.find(({ _id }) => _id === tile._id)?.flags ?? tile.flags;
     return report;
   };
   try {

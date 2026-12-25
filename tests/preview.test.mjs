@@ -31,6 +31,12 @@ test("a plan for a scene in a world only needs what it changes", () => {
   assert.throws(() => checkPlan({ tiles: [{ tile: "ghost.webp", shape: "flat" }] }, read), /ghost\.webp/);
 });
 
+test("a picture that is on the map twice is raised in both places", () => {
+  const chains = [[1, 1, 3, 1], [1, 5, 3, 1]].map(at => ({ tile: "chain.webp", at, shape: "level", height: 20 }));
+  const { plan: full } = checkPlan({ size: [30, 20], tiles: chains });
+  assert.deepEqual(full.tiles.map(tile => [tile.at, tile.shape, tile.height]), chains.map(({ at }) => [at, "level", 20]));
+});
+
 test("mistakes are put into words", () => {
   assert.throws(() => checkPlan({ areas: [] }), /size of the map in squares/);
   const wrong = { ...plan, areas: [{ name: "Pit", height: "deep", box: [3, 3, 5] }], tiles: [{ tile: "nowhere.webp", shape: "level", height: 5 }] };
