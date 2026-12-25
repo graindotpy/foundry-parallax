@@ -60,6 +60,7 @@
       "NoSuchTile": "{item}: there is no such tile. Use a tile's id or the file name of its picture: {tiles}.",
       "Shape": "{item}: there is no shape called {shape}. It can be {shapes}.",
       "Number": "{item}: {key} can't be {value}.",
+      "Size": "{item}: size must be two numbers, squares across and squares down, not {value}.",
       "Origin": "{item}: origin must be two numbers, squares across and squares down, not {value}.",
       "NoHeight": "{item}: it needs a height.",
       "NotForShape": "{item}: {key} does nothing for the shape {shape}, only for {shapes}.",

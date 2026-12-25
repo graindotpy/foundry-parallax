@@ -352,7 +352,8 @@ export function changePlan(scene, map, plan, { replace = false } = {}) {
   // The scene itself.
   const size = [round(map.width / scene.grid.size), round(map.height / scene.grid.size)];
   if ( plan.size && (String(plan.size) !== String(size)) ) {
-    problem("OtherMap", { width: size[0], height: size[1], planned: plan.size.join(" x ") });
+    if ( isPoint(plan.size) ) problem("OtherMap", { width: size[0], height: size[1], planned: plan.size.join(" x ") });
+    else problem("Size", { item: "plan", value: JSON.stringify(plan.size) });
   }
   const saved = scene.flags?.[MOD] ?? {};
   const flags = {};

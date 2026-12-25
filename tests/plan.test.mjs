@@ -182,6 +182,7 @@ test("every mistake is reported at once, and nothing is changed", () => {
   assert.deepEqual(problems({ areas: {} }), ["NotAPlan"]);
   assert.deepEqual(problems({ area: [] }), ["Unknown"]);
   assert.deepEqual(problems({ size: [31, 23] }), ["OtherMap"]);
+  assert.deepEqual([{ size: "20x20" }, { size: 30 }, { size: [30] }, { size: { width: 30, height: 20 } }].flatMap(plan => problems(plan)), Array(4).fill("Size"));
   assert.deepEqual(problems({ origin: 3, backdrop: "deep" }), ["Origin", "Number"]);
   assert.deepEqual(problems({ areas: [{ height: 5 }, null] }), ["NoName", "NoName"]);
   assert.deepEqual(problems({ areas: [pit, pit] }), ["SameName"]);
